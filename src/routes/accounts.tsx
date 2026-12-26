@@ -45,7 +45,6 @@ function AccountsPage() {
   const [phoneForm, setPhoneForm] = useState(false), [phone, setPhone] = useState(''), [busy, setBusy] = useState(false);
   const start = (method: 'qr' | 'phone', number = '') => { setBusy(true); setNotice(''); void (async () => { const a = await api.add(method === 'phone' ? number : `QR account ${new Date().toLocaleString()}`); const job = await api.action(a.id, 'connect', method === 'phone' ? { method, phone: number } : { method }); setJobId(job.job_id); setPhoneForm(false); setPhone(''); })().catch(e => setNotice(e instanceof Error ? e.message : 'Account request failed')).finally(() => setBusy(false)); };
   const add = () => { setPhoneForm(true); setJobId(''); };
-  const soon = () => setNotice('Session imports and automatic account rotation are not enabled; connect accounts through Telegram QR authorization.');
 
   const STATS = [
     { v: c.All, l: "Total Accounts", I: Users, t: "stat-purple" },
@@ -86,11 +85,10 @@ function AccountsPage() {
           ))}
         </div>
 
-        <div className="grid grid-cols-4 gap-1.5 text-[11px]">
+        <div className="grid grid-cols-3 gap-1.5 text-[11px]">
           <Button onClick={add} className="btn-glow h-auto min-h-9 min-w-0 flex-wrap gap-1 rounded-xl px-1 py-2 text-[11px] whitespace-normal"><Plus className="size-4" />Add Account</Button>
           <Button disabled={busy} onClick={() => { setPhoneForm(false); start('qr'); }} className="glass h-auto min-h-9 min-w-0 flex-wrap gap-1 rounded-xl px-1 py-2 text-[11px] whitespace-normal"><QrCode className="size-4" />Add via QR</Button>
-          <Button disabled title="Session imports are blocked; authorize with Telegram QR" onClick={soon} className="glass h-auto min-h-9 min-w-0 flex-wrap gap-1 rounded-xl px-1 py-2 text-[11px] whitespace-normal"><FileText className="size-4" />Import Session</Button>
-          <Button onClick={() => run(async () => { for (const a of accs) { const job = await api.action(a.id, 'refresh'); setJobId(job.job_id); } })} className="glass h-auto min-h-9 min-w-0 flex-wrap gap-1 rounded-xl px-1 py-2 text-[11px] whitespace-normal"><Settings className="size-4" />Bulk<ChevronDown className="size-3" /></Button>
+          <Button onClick={() => run(async () => { for (const a of accs) { const job = await api.action(a.id, 'refresh'); setJobId(job.job_id); } })} className="glass h-auto min-h-9 min-w-0 flex-wrap gap-1 rounded-xl px-1 py-2 text-[11px] whitespace-normal"><RefreshCw className="size-4" />Refresh All</Button>
         </div>
         {phoneForm && <form className="space-y-2 border-y border-primary py-3" onSubmit={e => { e.preventDefault(); start('phone', phone.trim()); }}>
           <label htmlFor="tg-phone" className="block text-sm font-bold">Telegram phone number</label>
@@ -133,36 +131,7 @@ function AccountsPage() {
         {details && <section className="space-y-2 border-y border-primary py-3"><div className="flex justify-between"><h2 className="font-bold">{details.account.label}</h2><Button size="icon" variant="ghost" aria-label="Close account details" onClick={() => setDetails(undefined)}><XCircle /></Button></div><p className="break-words text-xs">Telegram ID: {details.account.telegram_user_id ?? 'Not authorized'} · {details.account.connection_status}</p><p className="break-words text-xs">Created: {String(details.account.created_at ?? '—')} · Last active: {String(details.account.last_active_at ?? 'Never')}</p><p className="text-xs">{details.account.forwarded} sent · {details.account.failed} failed</p>{details.account.last_error && <p role="alert" className="break-words text-xs text-destructive">Last error: {details.account.last_error}</p>}{[...details.events.map(e => ({ id: e.id, text: e.action, time: e.time })), ...details.errors.map(e => ({ id: e.id, text: e.message, time: e.time }))].map(e => <p className="break-words text-xs" key={e.id}>{e.text} · {e.time}</p>)}</section>}
         {selected && <Button variant="outline" className="w-full" onClick={() => { const task = window.prompt('Existing forwarding task ID'); if (task) run(async () => { await apiFetch(`/api/me/tasks/${encodeURIComponent(task)}/account`, { method: 'PATCH', body: JSON.stringify({ account_id: selected }) }); setNotice('Authorized account assigned to task'); }); }}>Assign Selected Account to Task</Button>}
 
-        <section className="glass space-y-3 rounded-2xl p-3">
-          <p className="flex items-center gap-2 font-semibold"><Settings className="size-5" /> Account Settings</p>
-          <div className="grid grid-cols-2 gap-2">
-            <Setting I={Layers} t="Parallel Sending" d="Account leases prevent conflicts" on={settings.parallel} onClick={soon} />
-            <Setting I={RefreshCw} t="Auto Rotate Accounts" d="Explicit task account selection" on={settings.rotate} onClick={soon} />
-            <Setting I={ShieldCheck} t="Account Health Check" d="Refresh selected account status" on={settings.health} onClick={() => { if (selected) operate(selected, 'refresh'); else setNotice('Select an account to check its Telegram session'); }} />
-            <div className="flex items-center gap-2 rounded-xl border border-border p-2">
-              <Gauge className="size-6 shrink-0" />
-              <div className="min-w-0 flex-1"><p className="text-xs font-semibold">Speed per Account</p>
-                <select aria-label="Speed per Account" disabled value={settings.speed} className="mt-1 w-full rounded-full border border-primary bg-input px-2 py-0.5 text-[11px]">
-                  {["Provider limits"].map((s) => <option key={s}>{s}</option>)}
-                </select>
-              </div>
-            </div>
-          </div>
-        </section>
-
       </div>
     </main>
-  );
-}
-
-function Setting({ I, t, d, on, onClick }: { I: typeof Layers; t: string; d: string; on: boolean; onClick: () => void }) {
-  return (
-    <div className="flex items-center gap-2 rounded-xl border border-border p-2">
-      <I className="size-6 shrink-0" />
-      <div className="min-w-0 flex-1"><p className="text-xs font-semibold">{t}</p><p className="text-[10px] text-muted-foreground">{d}</p></div>
-      <Button aria-label={t} onClick={onClick} className={`relative h-6 w-11 min-w-0 shrink-0 rounded-full p-0 ${on ? "bg-success" : "bg-muted"}`}>
-        <span className={`absolute top-0.5 size-5 rounded-full bg-primary-foreground transition-all ${on ? "left-5" : "left-0.5"}`} />
-      </Button>
-    </div>
   );
 }

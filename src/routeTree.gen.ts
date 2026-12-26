@@ -132,6 +132,7 @@ import { Route as ApiMeAccountsIndexRouteImport } from './routes/api/me/accounts
 import { Route as ApiMeAccountsIdRouteImport } from './routes/api/me/accounts/$id'
 import { Route as ApiMeForwardingIndexRouteImport } from './routes/api/me/forwarding/index'
 import { Route as ApiMeForwardingIdRouteImport } from './routes/api/me/forwarding/$id'
+import { Route as ApiMeForwardingMessagesRouteImport } from './routes/api/me/forwarding/messages'
 import { Route as ApiMeForwardingSettingsRouteImport } from './routes/api/me/forwarding/settings'
 import { Route as ApiMeGroupsIndexRouteImport } from './routes/api/me/groups/index'
 import { Route as ApiMeGroupsIdRouteImport } from './routes/api/me/groups/$id'
@@ -826,6 +827,11 @@ const ApiMeForwardingIdRoute = ApiMeForwardingIdRouteImport.update({
   path: '/api/me/forwarding/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMeForwardingMessagesRoute = ApiMeForwardingMessagesRouteImport.update({
+  id: '/api/me/forwarding/messages',
+  path: '/api/me/forwarding/messages',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiMeForwardingSettingsRoute = ApiMeForwardingSettingsRouteImport.update({
   id: '/api/me/forwarding/settings',
   path: '/api/me/forwarding/settings',
@@ -1255,6 +1261,7 @@ export interface FileRoutesByFullPath {
   '/api/me/account-jobs/$id': typeof ApiMeAccountJobsIdRoute
   '/api/me/accounts/$id': typeof ApiMeAccountsIdRoute
   '/api/me/forwarding/$id': typeof ApiMeForwardingIdRoute
+  '/api/me/forwarding/messages': typeof ApiMeForwardingMessagesRoute
   '/api/me/forwarding/settings': typeof ApiMeForwardingSettingsRoute
   '/api/me/groups/$id': typeof ApiMeGroupsIdRoute
   '/api/me/groups/destinations': typeof ApiMeGroupsDestinationsRoute
@@ -1437,6 +1444,7 @@ export interface FileRoutesByTo {
   '/api/me/account-jobs/$id': typeof ApiMeAccountJobsIdRoute
   '/api/me/accounts/$id': typeof ApiMeAccountsIdRoute
   '/api/me/forwarding/$id': typeof ApiMeForwardingIdRoute
+  '/api/me/forwarding/messages': typeof ApiMeForwardingMessagesRoute
   '/api/me/forwarding/settings': typeof ApiMeForwardingSettingsRoute
   '/api/me/groups/$id': typeof ApiMeGroupsIdRoute
   '/api/me/groups/destinations': typeof ApiMeGroupsDestinationsRoute
@@ -1620,6 +1628,7 @@ export interface FileRoutesById {
   '/api/me/account-jobs/$id': typeof ApiMeAccountJobsIdRoute
   '/api/me/accounts/$id': typeof ApiMeAccountsIdRoute
   '/api/me/forwarding/$id': typeof ApiMeForwardingIdRoute
+  '/api/me/forwarding/messages': typeof ApiMeForwardingMessagesRoute
   '/api/me/forwarding/settings': typeof ApiMeForwardingSettingsRoute
   '/api/me/groups/$id': typeof ApiMeGroupsIdRoute
   '/api/me/groups/destinations': typeof ApiMeGroupsDestinationsRoute
@@ -1804,6 +1813,7 @@ export interface FileRouteTypes {
     | '/api/me/account-jobs/$id'
     | '/api/me/accounts/$id'
     | '/api/me/forwarding/$id'
+    | '/api/me/forwarding/messages'
     | '/api/me/forwarding/settings'
     | '/api/me/groups/$id'
     | '/api/me/groups/destinations'
@@ -1986,6 +1996,7 @@ export interface FileRouteTypes {
     | '/api/me/account-jobs/$id'
     | '/api/me/accounts/$id'
     | '/api/me/forwarding/$id'
+    | '/api/me/forwarding/messages'
     | '/api/me/forwarding/settings'
     | '/api/me/groups/$id'
     | '/api/me/groups/destinations'
@@ -2168,6 +2179,7 @@ export interface FileRouteTypes {
     | '/api/me/account-jobs/$id'
     | '/api/me/accounts/$id'
     | '/api/me/forwarding/$id'
+    | '/api/me/forwarding/messages'
     | '/api/me/forwarding/settings'
     | '/api/me/groups/$id'
     | '/api/me/groups/destinations'
@@ -2350,6 +2362,7 @@ export interface RootRouteChildren {
   ApiMeAccountJobsIdRoute: typeof ApiMeAccountJobsIdRoute
   ApiMeAccountsIdRoute: typeof ApiMeAccountsIdRoute
   ApiMeForwardingIdRoute: typeof ApiMeForwardingIdRoute
+  ApiMeForwardingMessagesRoute: typeof ApiMeForwardingMessagesRoute
   ApiMeForwardingSettingsRoute: typeof ApiMeForwardingSettingsRoute
   ApiMeGroupsIdRoute: typeof ApiMeGroupsIdRoute
   ApiMeGroupsDestinationsRoute: typeof ApiMeGroupsDestinationsRoute
@@ -3267,6 +3280,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMeForwardingIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/me/forwarding/messages': {
+      id: '/api/me/forwarding/messages'
+      path: '/api/me/forwarding/messages'
+      fullPath: '/api/me/forwarding/messages'
+      preLoaderRoute: typeof ApiMeForwardingMessagesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/me/forwarding/settings': {
       id: '/api/me/forwarding/settings'
       path: '/api/me/forwarding/settings'
@@ -3990,6 +4010,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiMeAccountJobsIdRoute: ApiMeAccountJobsIdRoute,
   ApiMeAccountsIdRoute: ApiMeAccountsIdRoute,
   ApiMeForwardingIdRoute: ApiMeForwardingIdRoute,
+  ApiMeForwardingMessagesRoute: ApiMeForwardingMessagesRoute,
   ApiMeForwardingSettingsRoute: ApiMeForwardingSettingsRoute,
   ApiMeGroupsIdRoute: ApiMeGroupsIdRoute,
   ApiMeGroupsDestinationsRoute: ApiMeGroupsDestinationsRoute,

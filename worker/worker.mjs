@@ -8,8 +8,9 @@ import { broadcastEngine, telegramBroadcastSender } from './broadcast-engine.mjs
 import { notificationEngine, telegramNotificationSender } from './notification-engine.mjs';
 import { schedulerEngine } from './scheduler-engine.mjs';
 import { purgeLogs } from './logs-retention.mjs';
-import { withTrackedTask, drainWorker } from './lifecycle.mjs';
+import { drainWorker } from './lifecycle.mjs';
 import { backupEngine } from './backup-engine.mjs';
+import { messageImportEngine, initializeMessageImport } from './message-import.mjs';
 console.log('Yonic Forward Pro background worker starting (not the web server)');
 const MONGO_URI=process.env.MONGO_URI,BOT_TOKEN=process.env.TELEGRAM_BOT_TOKEN;
 const tick=Math.max(1000,Number(process.env.WORKER_TICK_MS??5000));
@@ -34,7 +35,9 @@ const schedTimer=setInterval(()=>{if(schedBusy||stopping||restorePaused)return;s
 await initializeDiscovery(db);
 const discovery=dialogDiscoveryEngine(db,{workerId,stopping:()=>stopping||restorePaused,allowed:async()=>(await appGates()).groups});
 let discoveryBusy=false;const discoveryTimer=setInterval(()=>{if(discoveryBusy||stopping||restorePaused)return;discoveryBusy=true;void appGates().then(g=>g.groups?discovery.tick():undefined).catch(()=>{}).finally(()=>{discoveryBusy=false;});},1500);
-const backups=backupEngine(db,{workerId,beforeRestore:async()=>{restorePaused=true;await drainWorker(()=>broadcastBusy||tickBusy||notifyBusy||schedBusy||purgeBusy||discoveryBusy||!!currentTask||accounts.isBusy());},afterRestore:async()=>{restorePaused=false;}});let backupBusy=false;const backupTimer=setInterval(()=>{if(backupBusy||stopping)return;backupBusy=true;void backups.tick().catch(()=>{}).finally(()=>{backupBusy=false;});},10000);
+const backups=backupEngine(db,{workerId,beforeRestore:async()=>{restorePaused=true;await drainWorker(()=>broadcastBusy||tickBusy||notifyBusy||schedBusy||purgeBusy||discoveryBusy||previewBusy||!!currentTask||accounts.isBusy());},afterRestore:async()=>{restorePaused=false;}});let backupBusy=false;const backupTimer=setInterval(()=>{if(backupBusy||stopping)return;backupBusy=true;void backups.tick().catch(()=>{}).finally(()=>{backupBusy=false;});},10000);
+await initializeMessageImport(db);const previews=messageImportEngine(db,{workerId,stopping:()=>stopping||restorePaused});
+let previewBusy=false;const previewTimer=setInterval(()=>{if(previewBusy||stopping||restorePaused)return;previewBusy=true;void appGates().then(g=>g.forwarding?previews.tick():undefined).catch(()=>{}).finally(()=>{previewBusy=false;});},1000);
 let purgeBusy=false;const purgeTimer=setInterval(()=>{if(purgeBusy||stopping||restorePaused)return;purgeBusy=true;void purgeLogs(db).catch(()=>{}).finally(()=>{purgeBusy=false;});},3600000);
 let healthBusy=false;const healthTimer=setInterval(()=>{if(healthBusy||stopping||restorePaused)return;healthBusy=true;const began=Date.now();void db.command({ping:1}).then(()=>db.collection('worker_health').updateOne({_id:'database'},{$set:{kind:'database',status:'connected',response_ms:Date.now()-began,lastSeenAt:new Date()}},{upsert:true})).catch(()=>db.collection('system_logs').insertOne({level:'error',source:'database',message:'Database connectivity check failed',createdAt:new Date()}).catch(()=>{})).finally(()=>{healthBusy=false;});},60000);
 let tickBusy=false;
@@ -45,10 +48,22 @@ async function heartbeat(status=stopping?'stopping':'running'){await db.collecti
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{stopping=true;});
 // Legacy schedules are deliberately not auto-executed without Step 6 account/group validation.
 // Step 6 schedules are durable forwarding_tasks.runAt/nextAttemptAt entries. Step 14 owns other schedule kinds.
+const running=new Map();let lastRecover=0;
 try {
  await heartbeat();
  while(!stopping){
-  try{await engine.recover();if(!(await appGates()).forwarding){await sleep(tick);continue;}const task=await engine.claimTask();if(task){await withTrackedTask(String(task._id),value=>{currentTask=value;},()=>engine.process(task));}else await sleep(tick);}
+  try{
+   if(Date.now()-lastRecover>5000){lastRecover=Date.now();await engine.recover();}
+   if(!(await appGates()).forwarding){await sleep(tick);continue;}
+   // Owner-set number of accounts sending at the same time; one account never runs two tasks at once (account lease).
+   const limit=Math.max(1,Math.min(5,Math.floor(Number((await engine.settings()).concurrency)||1)));
+   if(running.size>=limit){await Promise.race([...running.values(),sleep(1000)]);continue;}
+   const task=await engine.claimTask();
+   if(!task){await Promise.race([...running.values(),sleep(running.size?1000:tick)]);continue;}
+   const id=String(task._id);
+   const done=engine.run(task).catch(()=>db.collection('system_logs').insertOne({level:'error',source:'worker',message:'Forwarding batch failed; pending claims will be recovered',createdAt:new Date()}).catch(()=>{})).finally(()=>{running.delete(id);currentTask=[...running.keys()].join(',')||null;});
+   running.set(id,done);currentTask=[...running.keys()].join(',');
+  }
   catch{await db.collection('system_logs').insertOne({level:'error',source:'worker',message:'Forwarding worker operation failed; pending claims will be recovered',createdAt:new Date()}).catch(()=>{});await sleep(tick);}
  }
-}finally{clearInterval(discoveryTimer);clearInterval(healthTimer);clearInterval(backupTimer);clearInterval(purgeTimer);clearInterval(timer);clearInterval(accTimer);clearInterval(broadcastTimer);clearInterval(notifyTimer);clearInterval(schedTimer);while(discoveryBusy||accBusy||healthBusy||backupBusy||broadcastBusy||tickBusy||notifyBusy||schedBusy)await sleep(100);await notifications.heartbeat('stopped').catch(()=>{});await scheduler.heartbeat('stopped').catch(()=>{});await broadcasts.heartbeat('stopped').catch(()=>{});await heartbeat('stopping').catch(()=>{});await accounts.close();await heartbeat('stopped').catch(()=>{});await client.close();}
+}finally{await Promise.allSettled([...running.values()]);clearInterval(previewTimer);clearInterval(discoveryTimer);clearInterval(healthTimer);clearInterval(backupTimer);clearInterval(purgeTimer);clearInterval(timer);clearInterval(accTimer);clearInterval(broadcastTimer);clearInterval(notifyTimer);clearInterval(schedTimer);while(previewBusy||discoveryBusy||accBusy||healthBusy||backupBusy||broadcastBusy||tickBusy||notifyBusy||schedBusy)await sleep(100);await notifications.heartbeat('stopped').catch(()=>{});await scheduler.heartbeat('stopped').catch(()=>{});await broadcasts.heartbeat('stopped').catch(()=>{});await heartbeat('stopping').catch(()=>{});await accounts.close();await heartbeat('stopped').catch(()=>{});await client.close();}

@@ -144,12 +144,12 @@ function SchedulePage() {
                   <td className="text-center">{MODE_LABEL[t.schedule.mode]}</td>
                   <td className={`text-center ${t.status === "pending" ? "text-success" : t.status === "failed" ? "text-destructive" : "text-accent-foreground"}`}>● {STATUS_LABEL[t.status]}</td>
                   <td><div className="flex flex-wrap justify-center gap-1">
-                    <button aria-label={`Edit ${t.name}`} onClick={() => startEdit(t)}><Pencil className="size-3.5" /></button>
-                    {t.status === "pending" ? <button aria-label={`Pause ${t.name}`} onClick={() => act.mutate({ id: t.id, a: "pause" })}><Pause className="size-3.5" /></button> : ["paused", "failed"].includes(t.status) ? <button aria-label={`Resume ${t.name}`} onClick={() => act.mutate({ id: t.id, a: "resume" })}><Play className="size-3.5" /></button> : null}
-                    {t.status !== "cancelled" && t.status !== "running" && <button aria-label={`Run now ${t.name}`} onClick={() => act.mutate({ id: t.id, a: "run_now" })}><Send className="size-3.5" /></button>}
-                    {["pending", "paused", "failed"].includes(t.status) && <button aria-label={`Cancel ${t.name}`} onClick={() => act.mutate({ id: t.id, a: "cancel" })}><Square className="size-3.5" /></button>}
-                    <button aria-label={`Duplicate ${t.name}`} onClick={() => act.mutate({ id: t.id, a: "duplicate" })}><Copy className="size-3.5" /></button>
-                    <button aria-label={`Delete ${t.name}`} onClick={() => window.confirm("Delete this schedule?") && act.mutate({ id: t.id, a: "delete" })}><Trash2 className="size-3.5 text-destructive" /></button>
+                    <button aria-label={`Edit ${t.name}`} className="flex min-h-9 items-center gap-1 rounded-lg border border-border px-2 text-[11px]" onClick={() => startEdit(t)}><Pencil className="size-3.5" />Edit</button>
+                    {t.status === "pending" ? <button aria-label={`Pause ${t.name}`} className="flex min-h-9 items-center gap-1 rounded-lg border border-border px-2 text-[11px]" onClick={() => act.mutate({ id: t.id, a: "pause" })}><Pause className="size-3.5" />Pause</button> : ["paused", "failed"].includes(t.status) ? <button aria-label={`Resume ${t.name}`} className="flex min-h-9 items-center gap-1 rounded-lg border border-border px-2 text-[11px]" onClick={() => act.mutate({ id: t.id, a: "resume" })}><Play className="size-3.5" />Resume</button> : null}
+                    {t.status !== "cancelled" && t.status !== "running" && <button aria-label={`Run now ${t.name}`} className="flex min-h-9 items-center gap-1 rounded-lg border border-border px-2 text-[11px]" onClick={() => act.mutate({ id: t.id, a: "run_now" })}><Send className="size-3.5" />Run now</button>}
+                    {["pending", "paused", "failed"].includes(t.status) && <button aria-label={`Cancel ${t.name}`} className="flex min-h-9 items-center gap-1 rounded-lg border border-border px-2 text-[11px]" onClick={() => act.mutate({ id: t.id, a: "cancel" })}><Square className="size-3.5" />Cancel</button>}
+                    <button aria-label={`Duplicate ${t.name}`} className="flex min-h-9 items-center gap-1 rounded-lg border border-border px-2 text-[11px]" onClick={() => act.mutate({ id: t.id, a: "duplicate" })}><Copy className="size-3.5" />Duplicate</button>
+                    <button aria-label={`Delete ${t.name}`} className="flex min-h-9 items-center gap-1 rounded-lg border border-border px-2 text-[11px]" onClick={() => window.confirm("Delete this schedule?") && act.mutate({ id: t.id, a: "delete" })}><Trash2 className="size-3.5 text-destructive" />Delete</button>
                   </div></td>
                 </tr>
               ))}

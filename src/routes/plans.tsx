@@ -39,7 +39,6 @@ function PlansPage() {
   const plansQ = usePublicPlans(); const subQ = useMySubscription();
   const plans = plansQ.data ?? []; const sub = subQ.data;
   const [tab, setTab] = useState("All Plans");
-  const [promo, setPromo] = useState("");
   const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
   const currentCode = sub?.planCode ?? "free";
   const current = plans.find(p => p.code === currentCode);
@@ -73,7 +72,7 @@ function PlansPage() {
         {!inTelegram() && <p className="text-xs text-muted-foreground">Open inside Telegram to see your subscription and buy plans from your wallet.</p>}
 
         <nav className="flex gap-1.5 overflow-x-auto">
-          {[["All Plans", Crown], ["My Subscription", User], ["Promo Code", Ticket], ["Upgrade / Renew", RefreshCw], ["Plan Comparison", FileText]].map(([k, I]) => {
+          {[["All Plans", Crown], ["My Subscription", User], ["Upgrade / Renew", RefreshCw], ["Plan Comparison", FileText]].map(([k, I]) => {
             const Ic = I as typeof Crown;
             return <Button key={k as string} variant="outline" aria-pressed={tab === k} onClick={() => { setTab(k as string); setNotice(""); }} className={`flex shrink-0 items-center gap-1 rounded-xl px-3 py-2 text-xs ${tab === k ? "btn-glow" : "glass"}`}><Ic className="size-4" />{k as string}</Button>;
           })}
@@ -113,13 +112,7 @@ function PlansPage() {
         </section>}
 
         
-{tab === "Promo Code" && <section className={box}>
-          <p className="mb-2 flex items-center gap-1.5 text-sm font-semibold"><Ticket className="size-4" /> Have a Promo Code?</p>
-          <div className="flex gap-2">
-            <input aria-label="Promo code" value={promo} onChange={(e) => setPromo(e.target.value)} placeholder="Enter promo code..." className="min-w-0 flex-1 rounded-xl border border-border bg-input px-3 py-2 text-xs" />
-            <Button variant="outline" onClick={() => setNotice(promo.trim() ? "Promo codes are not set up yet" : "Enter a promo code first")} className="btn-glow rounded-xl px-4 text-xs">Apply</Button>
-          </div>
-        </section>}
+
 
         {tab === "My Subscription" && <section className={box}>
           <div className="mb-2 flex items-center justify-between"><p className="flex items-center gap-1.5 text-sm font-semibold"><User className="size-4" /> My Subscription</p><span className="rounded-full border border-success px-2 text-[10px] text-success">● Active</span></div>

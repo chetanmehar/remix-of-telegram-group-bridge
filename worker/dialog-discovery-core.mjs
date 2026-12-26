@@ -15,7 +15,11 @@ export function sendPermission(entity, now = Date.now()) {
   const nowSec = Math.floor(now / 1000);
   if (!entity) return { send_permission: 'unverified', membership: 'unknown', send_reason: 'Telegram did not return this chat' };
   if (entity.className === 'ChatForbidden' || entity.className === 'ChannelForbidden') return { send_permission: 'denied', membership: 'banned', send_reason: 'This account was removed or banned from the group' };
-  if (entity.className === 'Channel' && !entity.megagroup && !entity.gigagroup) return { send_permission: 'denied', membership: 'member', send_reason: 'Channels are excluded' };
+  if (entity.className === 'Channel' && !entity.megagroup && !entity.gigagroup) {
+    if (entity.left) return { send_permission: 'denied', membership: 'left', send_reason: 'This account is not a member' };
+    // Broadcast channels: only Telegram's own post right counts, and they are destinations only when the Owner allows channels.
+    return entity.creator || entity.adminRights?.postMessages ? { send_permission: 'allowed', membership: 'member', send_reason: entity.creator ? 'Owner of the channel' : 'Admin with the right to post' } : { send_permission: 'denied', membership: 'member', send_reason: 'Only admins with the post right can publish in this channel' };
+  }
   if (entity.deactivated) return { send_permission: 'denied', membership: 'member', send_reason: 'Group was deactivated' };
   if (entity.migratedTo) return { send_permission: 'denied', membership: 'member', send_reason: 'Group was upgraded to a supergroup; rescan to use the new one' };
   if (entity.left) return { send_permission: 'denied', membership: 'left', send_reason: 'This account is not a member' };
@@ -36,5 +40,5 @@ export function discoveryChat(entity, chatId, now = Date.now()) {
     access_status: inaccessible ? 'inaccessible' : 'accessible', member_count: entity.participantsCount ?? null, ...sendPermission(entity, now) };
 }
 // Rows written before send permissions were recorded are rescanned once.
-export const DISCOVERY_SCHEMA = 2;
+export const DISCOVERY_SCHEMA = 3;
 export const maskPhone = phone => { const d = String(phone ?? '').replace(/\D/g, ''); return d.length < 6 ? '' : `+${d.slice(0, 2)}${'•'.repeat(Math.max(3, d.length - 4))}${d.slice(-2)}`; };

@@ -66,7 +66,7 @@ function AdminDashboard() {
           <button aria-label="Admin menu" onClick={() => setOpen(true)} className="glass grid size-10 shrink-0 place-items-center rounded-full lg:hidden"><Menu className="size-5" /></button>
           <div className="min-w-0 flex-1"><h1 className="truncate text-xl font-bold">Admin Panel</h1><p className="truncate text-xs text-muted-foreground">Complete Control • Manage • Edit • Monitor</p></div>
           <label className="glass hidden items-center gap-2 rounded-full px-3 py-2 md:flex"><Search className="size-4" /><input aria-label="Search" placeholder="Search sections…" value={search} onChange={e => setSearch(e.target.value)} className="bg-transparent text-sm outline-hidden" /></label>
-          <Bell className="size-5 shrink-0" /><div className="hidden text-right text-sm sm:block"><p className="font-bold">Owner</p><p className="text-xs text-muted-foreground">Verified Owner access required</p></div>
+          <div className="hidden text-right text-sm sm:block"><p className="font-bold">Owner</p><p className="text-xs text-muted-foreground">Verified Owner access required</p></div>
         </header>
         {query.error && <p role="alert" className="rounded-lg border border-primary p-2 text-sm">{query.error.message}</p>}
         {query.isPending && <p role="status" className="text-xs">Loading real database readings…</p>}

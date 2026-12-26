@@ -1,5 +1,5 @@
 import { PageContent } from "@/components/MiniAppContent";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Wallet, Crown, Bell, User, Plus, Clock, CreditCard, ArrowDown, ArrowUp, Check, Send, Info, Headphones, IndianRupee, ArrowRight } from "lucide-react";
 import { AppMenu } from "@/components/AppMenu";
@@ -74,7 +74,6 @@ function WalletPage() {
           <Wallet className="size-9 shrink-0" />
           <div className="min-w-0 flex-1"><h1 className="truncate text-lg font-black italic">Wallet & Payments</h1><p className="truncate text-[10px] text-muted-foreground">Add Balance, Manage Funds & View History</p></div>
           <span className="flex items-center gap-1 rounded-full border border-gold px-2 py-1 text-xs font-bold"><Crown className="size-4 text-gold" /> PRO</span>
-          <Bell className="size-5 shrink-0" /><User className="size-5 shrink-0" />
         </header><PageContent slot="Payment Page" />
 
         <nav className="flex gap-1.5 overflow-x-auto">
@@ -156,7 +155,7 @@ function WalletPage() {
         <section className={`${box} text-center`}>
           <p className="flex items-center justify-center gap-1.5 font-semibold"><Headphones className="size-4" /> Need Help?</p>
           <p className="my-1 text-xs text-muted-foreground">Payment Issue?</p>
-          <button onClick={() => setNotice("Support contact is not set up yet")} className="btn-glow inline-flex items-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold"><Send className="size-4" />Contact Support</button>
+          <Link to="/support" className="btn-glow inline-flex items-center gap-2 rounded-xl px-6 py-2.5 text-sm font-semibold"><Send className="size-4" />Contact Support</Link>
         </section>
       </div>
     </main>

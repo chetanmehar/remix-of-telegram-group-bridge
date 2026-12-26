@@ -6,7 +6,7 @@ import { taskAccount, sourceMessages, sendAccountMessage } from './account-forwa
 import { failAccount } from './account-runtime.mjs';
 import { recoveryState, providerFailure, nextSendTime } from './forwarding-core.mjs';
 import { requireWorkerAuthorization } from './authorization.mjs';
-const defaultSettings = { enabled: false, speed: 0.2, delay: 5, maxDelay: 86400, messageLimit: 100, groupLimit: 50, media: true, autoForward: false, autoRetry: true, maxRetries: 3, stopOnError: true };
+const defaultSettings = { enabled: false, speed: 0.2, delay: 5, maxDelay: 86400, messageLimit: 100, groupLimit: 1000, batchSize: 10, concurrency: 2, allowChannels: false, media: true, autoForward: false, autoRetry: true, maxRetries: 3, stopOnError: true };
 const permission = message => Object.assign(new Error(message), { permissionError: true });
 export function forwardingEngine(db, { workerId, tg, minimumInterval = 3000, stopping = () => false, clock = () => Date.now(), adapters = {} }) {
  const tasks=db.collection('forwarding_tasks'),queue=db.collection('forwarding_queue'),logs=db.collection('forwarding_logs');
@@ -33,7 +33,7 @@ export function forwardingEngine(db, { workerId, tg, minimumInterval = 3000, sto
   const user=await requireWorkerAuthorization(db,task.ownerTelegramId);
   const expired=user.subscription_expires_at&&new Date(user.subscription_expires_at).getTime()<=clock();
   const plan=await db.collection('plans').findOne({code:expired?'free':user.subscription_id,active:true});
-  if(!plan||task.targetChatIds.length>Number(plan.limits?.groups??0)||task.targetChatIds.length>Number(user.forwarding_limits?.groups??Infinity)||task.automatic&&!plan.features?.includes('Scheduler / Auto Forward'))throw permission('User plan or forwarding permission changed');
+  if(!plan||task.targetChatIds.length>Number(user.forwarding_limits?.groups??plan.limits?.groups??0)||task.automatic&&!plan.features?.includes('Scheduler / Auto Forward'))throw permission('User plan or forwarding permission changed');
  }
  async function prepare(task,context){
   if(task.prepared)return;
@@ -58,12 +58,12 @@ export function forwardingEngine(db, { workerId, tg, minimumInterval = 3000, sto
   if(status==='completed')await safeAutoNotify(db,{event:'forwarding_completed',userId:task.ownerTelegramId,key:String(task._id),vars:{task:task.name??'Forwarding task'}});
   if(status==='failed')await safeAutoNotify(db,{event:'forwarding_failed',userId:task.ownerTelegramId,key:`${task._id}:${task.lastSourceMessageId??0}`,vars:{task:task.name??'Forwarding task'}});
  }
- async function process(task){
+ async function process(task,holder){
   let context,job,submitted=false,acknowledgementSaved=false,heartbeat;
   const leaseToken=`${workerId}:${randomUUID()}`;
   try {
    let g=await settings();await validate(task,g);
-   context=await openAccount(db,task,workerId);if(!context)throw permission('An authorized account is required; no Bot API fallback');
+   context=holder?.context??await openAccount(db,task,workerId);if(holder)holder.context=context;if(!context)throw permission('An authorized account is required; no Bot API fallback');
    // Renew leases independently while Telegram is responding; renewals never change a pause/stop signal.
    heartbeat=setInterval(()=>{void Promise.all([tasks.updateOne({_id:task._id,status:'running',lockedBy:workerId},{$set:{lockedUntil:new Date(clock()+60000)}}),db.collection('telegram_accounts').updateOne({_id:context.account._id,lease_owner:context.lease},{$set:{lease_until:new Date(clock()+60000)}}),...(job?[queue.updateOne({_id:job._id,leaseOwner:leaseToken,status:{$in:['claimed','sending']}},{$set:{leaseUntil:new Date(clock()+60000)}})]:[])]).catch(()=>{});},10000);
    await prepare(task,context);if(!await active(task))return;
@@ -87,7 +87,7 @@ export function forwardingEngine(db, { workerId, tg, minimumInterval = 3000, sto
    if(!result?.messageIds?.length){const e=new Error('Telegram did not return a message acknowledgement');throw e;}
    // Commit the acknowledgement and log together. If this fails, recovery treats the submission as uncertain.
    const session=db.client.startSession();try{await session.withTransaction(async()=>{const done=await queue.updateOne({_id:job._id,status:'sending',leaseOwner:leaseToken},{$set:{status:'sent',sentMessageIds:result.messageIds,sentAt:now(),updatedAt:now(),lastError:''},$unset:{leaseOwner:'',leaseUntil:''}},{session});if(!done.matchedCount)throw new Error('Acknowledgement lease lost');if(task.repeat&&task.messageType==='Custom message'){const round=Number(job.sourceMessageId??0)+1;const wait=Math.max(minimumInterval,Number(task.repeatEverySec??task.delaySec)*1000);await queue.updateOne({taskId:String(task._id),targetChatId:job.targetChatId,sourceMessageKey:`custom:${round}`},{$setOnInsert:{_id:new ObjectId(),taskId:String(task._id),ownerTelegramId:task.ownerTelegramId,accountId:context.id,sourceMessageId:round,sourceMessageKey:`custom:${round}`,targetChatId:job.targetChatId,sequence:round,status:'queued',attempts:0,nextAttemptAt:new Date(clock()+wait),createdAt:now(),updatedAt:now()}},{upsert:true,session});}await logs.insertOne({taskId:String(task._id),ownerTelegramId:task.ownerTelegramId,accountId:context.id,targetChatId:job.targetChatId,sourceMessageId:job.sourceMessageId,sourceChatId:task.sourceChatId??null,status:'sent',attempts:job.attempts??1,dedupe_key:`job:${job._id}:sent`,message:'Telegram acknowledged message',sentMessageIds:result.messageIds,createdAt:now()},{session});});}finally{await session.endSession();}
-   acknowledgementSaved=true;
+   acknowledgementSaved=true;if(holder)holder.sent++;
    const delay=Math.max(minimumInterval,task.delaySec*1000,g.delay*1000,1000/g.speed,result.interval??0,Number(target.delay_sec??0)*1000)+(task.randomDelay?Math.floor(Math.random()*5000):0);
    const nextAt=new Date(clock()+delay);await db.collection('telegram_accounts').updateOne({_id:context.account._id},{$set:{next_available_at:nextAt}});await tasks.updateOne({_id:task._id,lockedBy:workerId,status:'running'},{$set:{nextAttemptAt:nextAt,updatedAt:now()}});await finish(task);
   }catch(error){
@@ -105,7 +105,31 @@ export function forwardingEngine(db, { workerId, tg, minimumInterval = 3000, sto
    const pause=(!job&&outcome.status!=='retry')||outcome.pause;
    await tasks.updateOne({_id:task._id,lockedBy:workerId,status:'running'},{$set:{...(pause?{status:'paused'}:{status:'queued'}),lastError:outcome.message,updatedAt:now(),nextAttemptAt:new Date(clock()+(outcome.waitMs??5000))},...(!job?{$inc:{prepareAttempts:1}}:{})});
    await log(task,outcome.message,{level:'error',...(job?{targetChatId:job.targetChatId}:{}),...(context?{accountId:context.id}:{})});
-  }finally{if(heartbeat)clearInterval(heartbeat);await context?.close();await tasks.updateOne({_id:task._id,lockedBy:workerId},{$unset:{lockedBy:'',lockedUntil:''}});}
+  }finally{if(heartbeat)clearInterval(heartbeat);if(!holder){await context?.close();await tasks.updateOne({_id:task._id,lockedBy:workerId},{$unset:{lockedBy:'',lockedUntil:''}});}}
  }
- return {recover,claimTask,process,async tick(){await recover();const task=await claimTask();if(task)await process(task);return Boolean(task);}};
+ // Controlled batch: one opened account session serves up to batchSize sends, waiting out every required interval in place.
+ // Each send still passes all checks in process(); a pause, stop, error or long wait (FloodWait) ends the batch immediately.
+ async function run(task,{sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),maxWait=20000}={}){
+  const holder={context:null,sent:0};
+  try{
+   const batch=Math.max(1,Math.min(25,Math.floor(Number((await settings()).batchSize)||1)));
+   let current=task;
+   for(let step=0;step<batch*2&&holder.sent<batch;step++){
+    await process(current,holder);
+    if(stopping()||!holder.context)break;
+    const fresh=await tasks.findOne({_id:task._id,status:'running',lockedBy:workerId});
+    if(!fresh)break;
+    const wait=new Date(fresh.nextAttemptAt??0).getTime()-clock();
+    if(wait>maxWait)break;
+    if(wait>0){
+     const until=new Date(clock()+wait+60000);
+     await Promise.all([tasks.updateOne({_id:task._id,status:'running',lockedBy:workerId},{$set:{lockedUntil:until}}),db.collection('telegram_accounts').updateOne({_id:holder.context.account._id,lease_owner:holder.context.lease},{$set:{lease_until:until}})]);
+     await sleep(wait);
+    }
+    current=await tasks.findOne({_id:task._id,status:'running',lockedBy:workerId});
+    if(!current)break;
+   }
+  }finally{await holder.context?.close().catch(()=>{});await tasks.updateOne({_id:task._id,lockedBy:workerId},{$unset:{lockedBy:'',lockedUntil:''}});}
+ }
+ return {recover,claimTask,process,run,settings,async tick(){await recover();const task=await claimTask();if(task)await process(task);return Boolean(task);}};
 }

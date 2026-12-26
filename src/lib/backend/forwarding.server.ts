@@ -5,7 +5,7 @@ import { requireAuthorizedUser } from './authorization.server';
 import { oid } from './crud.server';
 import { forwardingTaskDecision, loadSettings } from './app-config.server';
 import { accountBlockReason } from './accounts';
-import { forwardCreate, forwardingSettingsSchema, forwardingPrefs, safeForwardingDefaults, forwardAction, forwardScope, nextTaskStatus, publicTask, type ForwardCreate } from './forwarding';
+import { forwardCreate, forwardingSettingsSchema, forwardingPrefs, safeForwardingDefaults, forwardAction, forwardScope, nextTaskStatus, publicTask, groupLimitFor, destinationTypes, type ForwardCreate } from './forwarding';
 type Actor = { tgId: number; isOwner: boolean };
 async function transaction<T>(db: Db, fn: (session: import('mongodb').ClientSession) => Promise<T>) { const session = db.client.startSession(); try { const result = await session.withTransaction(() => fn(session)); if (result === undefined) throw new HttpError(500, 'Operation was not committed'); return result; } finally { await session.endSession(); } }
 export async function getForwardingSettings(db: Db) { const doc = await db.collection('forwarding_settings').findOne({ key: 'global' }); return forwardingSettingsSchema.parse(doc?.['values'] ?? safeForwardingDefaults); }
@@ -17,7 +17,10 @@ async function resources(db: Db, userId: number, task: Pick<ForwardCreate, 'acco
  if (starting && !settings.enabled) throw new HttpError(409, 'Forwarding is disabled by the Owner');
  if (task.delay < settings.delay || task.delay > settings.maxDelay) throw new HttpError(400, `Delay must be ${settings.delay}–${settings.maxDelay} seconds`);
  if (task.messageLimit > settings.messageLimit) throw new HttpError(400, 'Message limit exceeds the Owner task limit');
- if (task.targetIds.length > Math.min(settings.groupLimit, Number(plan['limits']?.groups ?? 0), Number(user['forwarding_limits']?.groups ?? Infinity))) throw new HttpError(400, 'Target group limit exceeded');
+ // Same rule as group management: the Owner's personal limit for this user replaces the plan's group limit.
+ const personal = user['forwarding_limits']?.groups;
+ const cap = groupLimitFor(settings.groupLimit, Number(personal ?? plan['limits']?.groups ?? 0), personal == null ? 'your subscription plan' : 'your personal group limit set by the Owner');
+ if (task.targetIds.length > cap.max) throw new HttpError(400, `${task.targetIds.length} destinations selected for this account, but ${cap.source} allows ${cap.max} per task`);
  if (task.media && !settings.media) throw new HttpError(409, 'Media forwarding is disabled');
  if (task.automatic && (!settings.autoForward || !plan['features']?.includes('Scheduler / Auto Forward'))) throw new HttpError(409, 'Automatic forwarding is unavailable');
  const account = await db.collection('telegram_accounts').findOne({ _id: oid(task.accountId), removed_at: { $exists: false } });
@@ -33,7 +36,7 @@ async function resources(db: Db, userId: number, task: Pick<ForwardCreate, 'acco
  // accountBlockReason above proves ownership or the saved Owner assignment; dialogs retain the original session owner's user_id.
  const discovered = [
   ...(noSource ? [] : await db.collection('telegram_account_dialogs').find({ ...dialogBase, _id: oid(task.sourceId) }).toArray()),
-  ...await db.collection('telegram_account_dialogs').find({ ...dialogBase, type: { $in: ['group', 'supergroup'] }, send_permission: 'allowed', _id: { $in: task.targetIds.map(oid) } }).toArray(),
+  ...await db.collection('telegram_account_dialogs').find({ ...dialogBase, type: { $in: destinationTypes(settings.allowChannels) }, send_permission: 'allowed', _id: { $in: task.targetIds.map(oid) } }).toArray(),
  ];
  // Existing Owner group restrictions always win over a visible dialog.
  const allowedDialogs: Document[] = [];
@@ -73,11 +76,13 @@ export async function createForwardTask(db: Db, actor: Actor, input: unknown) {
   return publicTask(doc);
  });
 }
+// One grouped read for a whole page of tasks instead of one aggregation per task.
+export async function countsFor(db: Db, ids: string[]) { const out = new Map<string, Record<string, number>>(); if (!ids.length) return out; const rows = await db.collection('forwarding_queue').aggregate([{ $match: { taskId: { $in: ids } } }, { $group: { _id: { t: '$taskId', s: '$status' }, count: { $sum: 1 } } }]).toArray(); for (const r of rows) { const t = String(r['_id']?.t), c = out.get(t) ?? {}; c[String(r['_id']?.s)] = Number(r['count']); out.set(t, c); } return out; }
 export async function taskCounts(db: Db, id: string) { const result = await db.collection('forwarding_queue').aggregate([{ $match: { taskId: id } }, { $group: { _id: '$status', count: { $sum: 1 } } }]).toArray(); return Object.fromEntries(result.map(r => [String(r['_id']), Number(r['count'])])) as Record<string, number>; }
 async function taskRecord(db: Db, actor: Actor, id: string) { await requireAuthorizedUser(db, actor); const t = await db.collection('forwarding_tasks').findOne({ _id: oid(id), ...forwardScope(actor), deletedAt: { $exists: false } }); if (!t) throw new HttpError(404, 'Task not found'); return t; }
 export async function getForwardTask(db: Db, actor: Actor, id: string) {
  const t = await taskRecord(db, actor, id);
- const [counts, logs, jobs] = await Promise.all([taskCounts(db,id), db.collection('forwarding_logs').find({ taskId: id }).sort({ createdAt: -1 }).limit(200).toArray(), db.collection('forwarding_queue').find({ taskId: id }).sort({ sequence: 1 }).limit(200).toArray()]);
+ const [counts, logs, jobs] = await Promise.all([taskCounts(db,id), db.collection('forwarding_logs').find({ taskId: id }).sort({ createdAt: -1 }).limit(200).toArray(), db.collection('forwarding_queue').find({ taskId: id }).sort({ sequence: 1 }).limit(1000).toArray()]);
  return { task: publicTask(t,counts), logs: logs.map(publicLog), jobs: jobs.map(j => ({ id: String(j._id), targetChatId: j['targetChatId'], sourceMessageId: j['sourceMessageId'] ?? null, status: j['status'], error: j['lastError'] ?? '', attempts: j['attempts'] ?? 0, sentMessageIds: j['sentMessageIds'] ?? [], nextAttemptAt: j['nextAttemptAt'] ?? null })) };
 }
 function publicLog(l: Document) { return { id: String(l['_id']), taskId: String(l['taskId']), ownerTelegramId: l['ownerTelegramId'], event: String(l['message'] ?? l['action']), level: String(l['level'] ?? 'info'), time: l['createdAt'], targetChatId: l['targetChatId'] ?? null, accountId: l['accountId'] ?? null }; }
@@ -91,7 +96,7 @@ export async function listForwardTasks(db: Db, actor: Actor, query: unknown) {
  const [items,total,settings,prefs,health,stats,logs,report] = await Promise.all([
  db.collection('forwarding_tasks').find(filter).sort({createdAt:-1}).skip((q.page-1)*q.limit).limit(q.limit).toArray(), db.collection('forwarding_tasks').countDocuments(filter), getForwardingSettings(db), db.collection('forwarding_settings').findOne({key:`user:${actor.tgId}`}), workerHealth(db),
  db.collection('forwarding_queue').aggregate([{ $match: forwardScope(actor) },{ $group: {_id:'$status',count:{$sum:1}} }]).toArray(), db.collection('forwarding_logs').find(forwardScope(actor)).sort({createdAt:-1}).limit(200).toArray(), forwardingReport(db, actor)]);
- const mapped = await Promise.all(items.map(async t => publicTask(t,await taskCounts(db,String(t._id)))));
+ const counts = await countsFor(db, items.map(t => String(t._id))); const mapped = items.map(t => publicTask(t, counts.get(String(t._id)) ?? {}));
  return { items:mapped,total,pages:Math.ceil(total/q.limit),page:q.page,settings,preferences:forwardingPrefs.parse(prefs?.['values']??{}),health,stats:Object.fromEntries(stats.map(s=>[s['_id'],s['count']])),logs:logs.map(publicLog), report };
 }
 export async function controlForwardTask(db: Db, actor: Actor, id: string, input: unknown) {

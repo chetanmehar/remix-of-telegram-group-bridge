@@ -23,7 +23,6 @@ export const Route = createFileRoute("/support")({
 });
 
 const ST: Record<TicketStatus, string> = { new: "border-sky-400 text-sky-300", open: "border-sky-400 text-sky-300", pending: "border-fuchsia-400 text-fuchsia-300", in_progress: "border-gold text-gold", resolved: "border-success text-success", closed: "border-destructive text-destructive" };
-const GUIDES: [string, typeof Rocket][] = [["Getting Started", Rocket], ["Setup Accounts", Settings], ["How to Forward", ArrowLeftRight], ["Speed & Limits", Layers], ["Payment & Plans", CreditCard], ["Video Tutorials", PlayCircle]];
 const SYS = ["Forwarding System", "Payment & Wallet", "Account Login", "API & Services", "Website / Mini App"];
 const FILTERS = [["all", "All"], ["open", "Open"], ["pending", "Pending"], ["resolved", "Resolved"], ["closed", "Closed"]] as const;
 const fmt = (d: string | null | undefined) => d ? new Date(d).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" }) : "—";
@@ -88,11 +87,10 @@ function SupportPage() {
           <Headphones className="size-9 shrink-0" />
           <div className="min-w-0 flex-1"><h1 className="truncate text-lg font-black italic">Support Center & Help Desk</h1><p className="truncate text-[10px] text-muted-foreground">Get Help, Solve Issues & Contact Our Team</p></div>
           <span className="flex items-center gap-1 rounded-full border border-gold px-2 py-1 text-xs font-bold"><Crown className="size-4 text-gold" /> PRO</span>
-          <Bell className="size-5 shrink-0" /><User className="size-5 shrink-0" />
         </header><PageContent slot="Help Center" /><PageContent slot="Support Page" />
 
         <nav className="flex gap-1.5 overflow-x-auto">
-          {([["Support", Headphones], ["Create Ticket", Plus], ["My Tickets", List], ["FAQ", HelpCircle], ["Guides", BookOpen], ["Contact Us", Send]] as const).map(([k, I]) => (
+          {([["Support", Headphones], ["Create Ticket", Plus], ["My Tickets", List], ["FAQ", HelpCircle], ["Contact Us", Send]] as const).map(([k, I]) => (
             <button key={k} onClick={() => { setTab(k); document.getElementById(`sup-${k.replace(/\s/g, "")}`)?.scrollIntoView({ behavior: "smooth" }); }} className={`flex shrink-0 items-center gap-1 rounded-xl px-3 py-2 text-[11px] ${tab === k ? "btn-glow" : "glass"}`}><I className="size-4" />{k}</button>
           ))}
         </nav>
@@ -106,13 +104,10 @@ function SupportPage() {
         </section>
 
         <div id="sup-ContactUs" className="grid grid-cols-2 gap-2">
-          {[{ t: "Telegram Support", s: supportUser || "Not set", b: supportUser ? "● Online" : "Not set", I: Send, c: "bg-sky-500" }, { t: "Support Group", s: "@YonicHelpGroup", b: "● Join Now", I: Users, c: "bg-primary" },
-            { t: "Email Support", s: "support@yonic.app", b: "24–48 Hours", I: Mail, c: "bg-fuchsia-500" }, { t: "Live Chat", s: "Chat with our team", b: "● Online", I: MessageCircle, c: "bg-violet-500" }].map(({ t, s, b, I, c }) => (
-            <button key={t} onClick={() => t === "Telegram Support" && tgLink ? window.open(tgLink, "_blank", "noopener,noreferrer") : setNotice(`${t}: contact link is not set up yet`)} className="glass flex items-center gap-2 rounded-2xl p-2.5 text-left">
-              <span className={`grid size-10 shrink-0 place-items-center rounded-full ${c}`}><I className="size-5 text-white" /></span>
-              <span className="min-w-0"><span className="block text-xs font-bold">{t}</span><span className="block truncate text-[10px] text-muted-foreground">{s}</span><span className={`mt-0.5 inline-block rounded-full border px-1.5 text-[9px] ${b.startsWith("●") ? "border-success text-success" : "border-border"}`}>{b}</span></span>
-            </button>
-          ))}
+          {tgLink ? <button onClick={() => window.open(tgLink, "_blank", "noopener,noreferrer")} className="glass col-span-2 flex min-h-14 items-center gap-3 rounded-2xl p-3 text-left">
+            <span className="grid size-10 shrink-0 place-items-center rounded-full bg-sky-500"><Send className="size-5 text-white" /></span>
+            <span className="min-w-0"><span className="block text-sm font-bold">Telegram Support</span><span className="block truncate text-xs text-muted-foreground">{supportUser}</span></span>
+          </button> : <p className="col-span-2 text-xs text-muted-foreground">Create a ticket below; no direct support contact is configured.</p>}
         </div>
 
         {notice && <p role="status" className="glass rounded-xl p-2 text-center text-xs text-gold">{notice}</p>}
@@ -177,13 +172,6 @@ function SupportPage() {
           </>}
         </section>}
 
-        <section id="sup-Guides" className={box}>
-          <p className="mb-2 flex items-center gap-1.5 font-semibold"><BookOpen className="size-4" /> Quick Help & Guides</p>
-          <div className="grid grid-cols-3 gap-1.5">{GUIDES.map(([t, I]) => (
-            <button key={t} onClick={() => setNotice(`${t} guide coming soon`)} className="flex flex-col items-center gap-1 rounded-xl border border-border p-2 text-[10px]"><I className="size-5" />{t}</button>
-          ))}</div>
-        </section>
-
         {cfg?.showFaq && <section id="sup-FAQ" className={box}>
           <p className="mb-2 flex items-center gap-1.5 font-semibold"><HelpCircle className="size-4" /> Frequently Asked Questions (FAQ)</p>
           <label className="mb-2 flex items-center gap-2 rounded-xl border border-border px-2"><Search className="size-4" /><input aria-label="Search FAQs" value={faqQuery} onChange={(e) => setFaqQuery(e.target.value)} placeholder="Search FAQs" className="w-full bg-transparent py-1.5 text-xs outline-hidden" /></label>
@@ -210,7 +198,6 @@ function SupportPage() {
           <Headphones className="mx-auto size-10 text-primary" />
           <p className="text-2xl font-black italic text-gold">24×7 Support</p>
           <div className="my-2 grid grid-cols-2 gap-1 text-left text-xs">{["Quick Response", "Issue Resolution", "Technical Help", "Account & Billing"].map((t) => <p key={t} className="flex items-center gap-1"><CheckCircle2 className="size-4 text-success" />{t}</p>)}</div>
-          <button onClick={() => tgLink ? window.open(tgLink, "_blank", "noopener,noreferrer") : setNotice("Support contact is not set up yet")} className="w-full rounded-xl bg-gold py-2.5 text-sm font-bold text-black">Contact Now →</button>
         </section>
       </div>
     </main>

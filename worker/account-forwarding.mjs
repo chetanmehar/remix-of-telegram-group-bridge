@@ -46,6 +46,9 @@ export async function peer(client, db, task, chatId, source) {
   } else throw new Error('Only verified groups and channels are permitted');
   return client.getInputEntity(entity);
 }
+// Within one opened session, identical read-only checks (own identity, source peer, source message) are reused for a short time.
+// Destination rights are checked for every send; nothing here skips a permission or a limit.
+async function cached(context, key, ttl, load) { const store = context.cache ??= new Map(); const hit = store.get(key); if (hit && hit.until > Date.now()) return hit.value; const value = await load(); store.set(key, { value, until: Date.now() + ttl }); return value; }
 // The client is checked immediately before sending; no browser identity is trusted.
 export async function sendAccountMessage(db, context, task, chatId, messageId, options = {}) {
   if (!task.targetChatIds.includes(chatId) || task.accountIds?.[0] !== context.id) throw new Error('Destination or account is not selected in this task');
@@ -54,15 +57,14 @@ export async function sendAccountMessage(db, context, task, chatId, messageId, o
   // Freshness comes from the live getMe below, so a run of failed sends cannot age the session out mid-task.
   if (!authorizedAccount(account && { ...account, last_checked_at: new Date() }, task.ownerTelegramId)) throw new Error('Account is disabled, disconnected or no longer authorized for this task');
   const user = await requireWorkerAuthorization(db, task.ownerTelegramId);
-  const me = await context.client.getMe(); context.client._yfpIdentity = me;
+  const me = await cached(context, 'me', 60000, () => context.client.getMe()); context.client._yfpIdentity = me;
   if (Number(me.id) !== account.telegram_user_id) throw new Error('AUTH_KEY_INVALID');
   await col.updateOne({ _id: account._id, lease_owner: context.lease }, { $set: { last_checked_at: new Date() } });
-  const fromPeer = task.sourceChatId ? await peer(context.client, db, task, task.sourceChatId, true) : null, toPeer = await peer(context.client, db, task, chatId, false);
+  const fromPeer = task.sourceChatId ? await cached(context, `source:${task.sourceChatId}`, 60000, () => peer(context.client, db, task, task.sourceChatId, true)) : null, toPeer = await peer(context.client, db, task, chatId, false);
   if (task.messageType !== 'Custom message') {
     if (!fromPeer) throw Object.assign(new Error('Source group is required to forward messages'), { permissionError: true });
-    const messages = await context.client.getMessages(fromPeer, { ids: [messageId] });
-    const message = messages[0];
-    if (!message || message.className === 'MessageEmpty' || message.noforwards || (!task.includeMedia && message.media)) throw Object.assign(new Error('Source message is missing, protected or has disabled media'), { permissionError: true });
+    const message = await cached(context, `message:${task.sourceChatId}:${messageId}`, 60000, async () => (await context.client.getMessages(fromPeer, { ids: [messageId] }))[0]);
+    if (!message || message.className === 'MessageEmpty' || message.noforwards || (!task.includeMedia && message.media)) throw Object.assign(new Error(!message || message.className === 'MessageEmpty' ? 'Source message no longer exists' : message.noforwards ? 'Source message is protected: Telegram blocks forwarding and copying it' : 'Source message contains media and media forwarding is off'), { permissionError: true });
   }
   const today = new Date().toISOString().slice(0, 10);
   // Cap zero means sending is not authorized. Counters reserve attempts, not imaginary deliveries.

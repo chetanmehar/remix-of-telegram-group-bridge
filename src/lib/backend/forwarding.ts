@@ -2,7 +2,9 @@ import { z } from 'zod';
 const id = z.string().regex(/^[a-f\d]{24}$/i);
 export const forwardingSettingsSchema = z.object({
  enabled: z.boolean().default(false), speed: z.number().finite().min(0.001).max(1).default(0.2), delay: z.number().int().min(1).max(86400).default(5), maxDelay: z.number().int().min(1).max(86400).default(86400),
- messageLimit: z.number().int().min(1).max(100).default(100), groupLimit: z.number().int().min(1).max(1000).default(50), accountLimit: z.literal(1).default(1),
+ messageLimit: z.number().int().min(1).max(100).default(100), groupLimit: z.number().int().min(1).max(1000).default(1000), accountLimit: z.literal(1).default(1),
+ // Worker throughput: sends per opened account session, and how many different accounts send at the same time. Telegram intervals still apply to every send.
+ batchSize: z.number().int().min(1).max(25).default(10), concurrency: z.number().int().min(1).max(5).default(2), allowChannels: z.boolean().default(false),
  autoForward: z.boolean().default(false), media: z.boolean().default(true), skipDuplicates: z.literal(true).default(true), autoRetry: z.boolean().default(true), maxRetries: z.number().int().min(0).max(10).default(3), stopOnError: z.boolean().default(true),
 }).strict().refine(v => v.maxDelay >= v.delay, 'Maximum delay must not be below the minimum delay');
 export const safeForwardingDefaults = forwardingSettingsSchema.parse({});
@@ -37,9 +39,21 @@ export function effectiveDelayMs(taskDelay: number, settings: ForwardingSettings
 }
 export function forwardScope(actor: { tgId: number; isOwner: boolean }) { return actor.isOwner ? {} : { ownerTelegramId: actor.tgId }; }
 export function publicTask(t: Record<string, unknown>, counters: Record<string, number> = {}) {
- const sent = counters['sent'] ?? 0, failed = counters['failed'] ?? 0, skipped = counters['skipped'] ?? 0, unknown = counters['unknown'] ?? 0, total = Object.values(counters).reduce((a,b) => a+b,0);
+ const sent = counters['sent'] ?? 0, failed = counters['failed'] ?? 0, skipped = counters['skipped'] ?? 0, unknown = counters['unknown'] ?? 0, pending = (counters['queued'] ?? 0) + (counters['retry'] ?? 0) + (counters['claimed'] ?? 0) + (counters['sending'] ?? 0), total = Object.values(counters).reduce((a,b) => a+b,0);
  return { id: String(t['_id']), name: String(t['name'] ?? 'Legacy task'), ownerTelegramId: Number(t['ownerTelegramId']), sourceId: String(t['sourceId'] ?? ''), targetIds: Array.isArray(t['targetIds']) ? t['targetIds'] as string[] : [], sourceChatId: String(t['sourceChatId'] ?? ''), targetChatIds: Array.isArray(t['targetChatIds']) ? t['targetChatIds'] as string[] : [], accountId: String((t['accountIds'] as string[] | undefined)?.[0] ?? ''),
  status: String(t['status']), messageType: String(t['messageType'] ?? 'Recent messages'), message: String(t['customText'] ?? ''), messageLimit: Number(t['messageLimit'] ?? 0), delay: Number(t['delaySec'] ?? 0), media: t['includeMedia'] === true, asCopy: t['asCopy'] === true, automatic: t['automatic'] === true, repeat: t['repeat'] === true, repeatEverySec: Number(t['repeatEverySec'] ?? 0), runAt: t['runAt'] ?? null, createdAt: t['createdAt'] ?? null, updatedAt: t['updatedAt'] ?? null, nextAttemptAt: t['nextAttemptAt'] ?? null,
- error: String(t['lastError'] ?? ''), retries: Number(t['retryCount'] ?? 0), schemaVersion: Number(t['schemaVersion'] ?? 0), sent, failed, unknown, skipped, total, progress: total ? Math.floor((sent+failed+skipped)*100/total) : 0, prepared: t['prepared'] === true };
+ error: String(t['lastError'] ?? ''), retries: Number(t['retryCount'] ?? 0), schemaVersion: Number(t['schemaVersion'] ?? 0), sent, failed, unknown, skipped, pending, total, progress: total ? Math.floor((sent+failed+skipped)*100/total) : 0, prepared: t['prepared'] === true };
 }
 export type ForwardTaskDTO = ReturnType<typeof publicTask>;
+
+/** The group limit for one task and which rule sets it, for clear errors in the app and API. */
+// userLimit is the user's effective group limit: the Owner's personal override when set, otherwise the plan's.
+export function groupLimitFor(ownerLimit: number, userLimit: number, userSource = 'your plan or personal group limit') {
+ const rows: [string, number][] = [['the Owner forwarding setting "Group Limit / Task"', ownerLimit], [userSource, userLimit]];
+ const [source, max] = rows.reduce((a, b) => b[1] < a[1] ? b : a);
+ return { max: Math.max(0, Math.min(1000, Number.isFinite(max) ? max : 1000)), source };
+}
+export const destinationTypes = (allowChannels: boolean) => allowChannels ? ['group', 'supergroup', 'channel'] : ['group', 'supergroup'];
+// Safe preview of a Telegram message the user may forward. Text is a short excerpt; nothing here authorizes sending.
+export type MessagePreview = { id: number; date: string | null; text: string; kind: string; album: boolean; buttons: number; urlButtons: number; forwardable: boolean; reason: string };
+export const messagePreviewRequest = z.object({ accountId: id, sourceId: id, beforeId: z.number().int().positive().max(2147483647).optional() }).strict();

@@ -42,8 +42,9 @@ export async function permittedAccountDialog(db, userId, chatId, accountId, sour
   // Own accounts and the exact Owner-saved assignment are allowed; no other user's session is visible.
   const account = await db.collection('telegram_accounts').findOne({ _id: new ObjectId(accountId), $or: [{ user_id: userId, assigned_user_id: { $in: [null, userId] } }, { assigned_user_id: userId, authorized_user_ids: userId }], connection_status: 'connected', enabled: true, owner_enabled: { $ne: false }, forwarding_enabled: true, owner_forwarding_enabled: { $ne: false }, removed_at: { $exists: false } });
   if (!account) return null;
-  // Destinations need the scanning account's verified Telegram send right; channels are never destinations.
-  const dialog = await db.collection('telegram_account_dialogs').findOne({ account_id: accountId, telegram_chat_id: chatId, access_status: 'accessible', ...(source ? {} : { send_permission: 'allowed', type: { $in: ['group', 'supergroup'] } }) });
+  // Channels count only when the Owner setting allows them and the scan verified this account's post right.
+  const allowChannels = source ? false : (await db.collection('forwarding_settings').findOne({ key: 'global' }))?.values?.allowChannels === true;
+  const dialog = await db.collection('telegram_account_dialogs').findOne({ account_id: accountId, telegram_chat_id: chatId, access_status: 'accessible', ...(source ? {} : { send_permission: 'allowed', type: { $in: allowChannels ? ['group', 'supergroup', 'channel'] : ['group', 'supergroup'] } }) });
   if (!dialog) return null;
   const restriction = await db.collection('groups').findOne({ user_id: userId, telegram_chat_id: chatId });
   if (restriction && (!restriction.is_active || !restriction.access_enabled || restriction.user_removed || !(source ? restriction.permissions?.source : restriction.permissions?.forwarding && restriction.permissions?.target))) return null;

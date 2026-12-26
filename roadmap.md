@@ -51,3 +51,15 @@ Steps 1–17 remain intact. No Step 19 work.
 - [x] Add the Authorization section to existing User Management with assigned accounts and history, preserving the current UI.
 - [x] Run authorization, isolation, regression, Worker and browser checks; document automated separately from unavailable live MongoDB/Telegram verification (638 app + 117 Worker; report OWNER-AUTHORIZATION-REPORT.md).
 - [ ] Verify Jennifer and deployed authorization/assignment records in real MongoDB and live Telegram workflows: blocked by unavailable Atlas/Koyeb/Telegram access from this environment.
+
+## Forwarding upgrade (limits, message import, queue)
+- [x] Owner-configurable group limit (default 1,000, no 50 default); Mini App names the limit that applies and counts per sending account.
+- [x] Pick Telegram messages from an authorized source chat (Worker reads previews); native forward keeps the sender, protected messages are refused with a clear reason.
+- [x] Optional channel destinations only where the account has post rights and the Owner allows it.
+- [x] Worker: batches per account session, configurable parallel accounts, fewer repeated Telegram/Mongo calls; limits and FloodWait unchanged.
+- [x] History shows delivered / failed / pending / uncertain per task and per destination (649 app + 129 Worker tests; report FORWARDING-UPGRADE-REPORT.md).
+- [ ] Live Telegram delivery test of the upgrade: blocked from here (no Atlas/Koyeb/Telegram access); needs redeploy of web + Worker.
+
+## UI cleanup (unused buttons)
+- [x] Removed dead, duplicate and decorative controls on Mini App pages and Owner Accounts/Groups/Integrations/Forwarding; removed vs retained listed in the report.
+- [ ] Owner table row actions (Broadcasts, Notifications, Content, Referrals, Plans, Scheduler, Database) are still icon-only: awaiting your decision to convert them to text labels.

@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import {
   Menu, Crown, Users, User, Send, Zap, ShieldCheck, Server, Mail, Clock, Timer,
-  UsersRound, Bold, Italic, Underline, Link2, Unlink, Smile, FileText, Image,
+  UsersRound, Link2, FileText, Image,
   Video, File, BarChart3, Pencil, Check, Rocket, Bell,
 } from "lucide-react";
 
@@ -19,7 +19,9 @@ import { useForwardingApi, blankForwardDraft } from '@/lib/forwarding-client';
 import { useAccountsApi, accountForwardReason, accountStatus } from '@/lib/accounts-client';
 import { useMe } from '@/lib/api-client';
 import { useOwnDiscovery } from '@/lib/discovery-client';
-import { unifyGroups, unifySources, senderFor, groupBlockReason, planSends, effectiveSelection } from '@/lib/forward-targets';
+import { unifyGroups, unifySources, senderFor, groupBlockReason, planSends, effectiveSelection, perAccountCounts, selectWithinLimit } from '@/lib/forward-targets';
+import { groupLimitFor } from '@/lib/backend/forwarding';
+import { MessagePicker } from '@/components/MessagePicker';
 import { ForwardTaskControls } from '@/components/ForwardTaskControls';
 
 export const Route = createFileRoute("/")({
@@ -81,10 +83,13 @@ function Index() {
   const [activeOnly, setActiveOnly] = useState(true);
   const groupState = useGroupState();
   const dialogs = discovery.query.data?.items ?? [];
-  const allGroups = unifyGroups(dialogs);
+  const allGroups = unifyGroups(dialogs, forwardApi.settings.allowChannels);
   const sources = unifySources(dialogs);
   const [sourceChat, setSourceChat] = useState('');
   const groups = allGroups.filter(g => g.chatId !== sourceChat);
+  // The first chosen account that can read the source chat loads its messages.
+  const sourcePick = sourceChat ? order.map(id => dialogs.find(d => d.telegram_chat_id === sourceChat && d.account_id === id && d.access_status === 'accessible')).find(Boolean) : undefined;
+  const pickedIds = draft.messageIds.trim() ? draft.messageIds.split(/[\s,]+/).map(Number).filter(n => Number.isInteger(n) && n > 0) : [];
   const [search, setSearch] = useState('');
   const [accountFilter, setAccountFilter] = useState('');
   const visible = groups.filter(g => (!accountFilter || g.links.some(l => l.accountId === accountFilter)) && (!search.trim() || g.title.toLowerCase().includes(search.trim().toLowerCase())));
@@ -98,11 +103,13 @@ function Index() {
   }, [discovery.query.data, scanAccounts, dialogs]);
   const chosen = effectiveSelection(selected, groups, order);
   const selectedCount = chosen.length;
-  const maxGroups = Math.max(0, Math.min(1000, forwardApi.settings.groupLimit, me.data ? limits.groups : 1000));
-  const tooMany = selectedCount > maxGroups;
+  // The limit applies to each sending account's task, exactly as the server checks it.
+  const groupCap = groupLimitFor(forwardApi.settings.groupLimit, me.data ? limits.groups : 1000);
+  const maxGroups = groupCap.max;
+  const overLimit = [...perAccountCounts(chosen, groups, order)].filter(([, n]) => n > maxGroups);
+  const tooMany = overLimit.length > 0;
   const visibleSendable = visible.filter(g => senderFor(g, order));
-  const allOn = visibleSendable.length > 0 && visibleSendable.every(g => selected.has(g.chatId));
-  const selectAll = () => setSelected(s => { const next = new Set(effectiveSelection(s, groups, order)); for (const g of visibleSendable) { if (next.size >= maxGroups) break; next.add(g.chatId); } return next; });
+  const selectAll = () => { const { next, skipped } = selectWithinLimit(chosen, visibleSendable, groups, order, maxGroups); setSelected(next); setNotice(skipped ? `${skipped} group(s) not selected: the limit is ${maxGroups} per sending account, set by ${groupCap.source}` : ''); };
   const deselectAll = () => setSelected(s => { const next = new Set(s); for (const g of visible) next.delete(g.chatId); return next; });
   const scannable = scanAccounts.filter(a => a.connection_status === 'connected' && a.account_status === 'active' && a.enabled);
   const scanning = scanAccounts.some(a => ['queued', 'running', 'retry'].includes(a.status));
@@ -145,7 +152,7 @@ function Index() {
         const sourceId = sourceChat ? dialogs.find(d => d.telegram_chat_id === sourceChat && d.account_id === accountId && d.access_status === 'accessible')?.id ?? '' : '';
         if (sourceChat && !sourceId) { failures++; lines.push(`${label(accountId)}: this account cannot read the source group`); continue; }
         try {
-          const task = await forwardApi.create({ ...draft, accountId, sourceId, idempotencyKey: `${draft.idempotencyKey}_${accountId}`, name: type === 'Text' ? msg.trim().slice(0,80) || 'Text forwarding' : 'Source message forwarding', targetIds, messageType: type === 'Text' ? 'Custom message' : 'Recent messages', message: type === 'Text' ? msg : '', media: type !== 'Text', delay: forwardApi.settings.delay, repeat: type === 'Text' && !sourceChat && repeat, repeatEverySec: Math.max(repeatEvery, forwardApi.settings.delay) }, true);
+          const task = await forwardApi.create({ ...draft, accountId, sourceId, idempotencyKey: `${draft.idempotencyKey}_${accountId}`, name: type === 'Text' ? msg.trim().slice(0,80) || 'Text forwarding' : 'Source message forwarding', targetIds, messageType: type === 'Text' ? 'Custom message' : 'Recent messages', message: type === 'Text' ? msg : '', media: type !== 'Text', messageLimit: type === 'Text' ? draft.messageLimit : Math.min(forwardApi.settings.messageLimit, Math.max(pickedIds.length, draft.messageLimit)), delay: forwardApi.settings.delay, repeat: type === 'Text' && !sourceChat && repeat, repeatEverySec: Math.max(repeatEvery, forwardApi.settings.delay) }, true);
           lines.push(`${label(accountId)}: ${task.name} queued for ${targetIds.length} group(s)`);
         } catch (e) { failures++; lines.push(`${label(accountId)}: ${e instanceof Error ? e.message : 'Forwarding failed'}`); }
       }
@@ -220,7 +227,6 @@ function Index() {
           <textarea maxLength={4096} aria-label="Forwarding message" value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Write your message..." rows={2}
             className="w-full resize-none rounded-xl border border-border bg-input/40 p-3 text-sm outline-hidden focus:border-primary" />
           <div className="flex flex-wrap items-center gap-3">
-            {[Bold, Italic, Underline, Link2, Unlink, Smile].map((I, i) => <Button key={i} variant="ghost" size="icon" disabled title="Formatting is not supported yet — messages are sent as plain text" aria-label="Formatting (not supported yet)" className="size-5 min-w-0 p-0 text-muted-foreground hover:text-foreground"><I className="size-5" /></Button>)}
             <Link to="/settings" className="glass ml-auto rounded-xl px-3 py-1.5 text-sm">Settings</Link>
             {settings.features.templates && <MiniTemplatePicker onChoose={text => setMsg(text)} />}
           </div>
@@ -237,7 +243,7 @@ function Index() {
         </div>
 
         <section className="space-y-3 border-y border-primary py-3">
-          <label className="block text-xs">Source Group<select aria-label="Forwarding source group" className="mt-1 w-full rounded-md border border-border bg-input p-2 text-sm" value={sourceChat} onChange={e => setSourceChat(e.target.value)}><option value="">{type === 'Text' ? 'None — send my message to all selected groups' : 'Select source'}</option>{sources.map(g => <option key={g.chatId} value={g.chatId}>{g.title}</option>)}</select></label>
+          <label className="block text-xs">Source Group<select aria-label="Forwarding source group" className="mt-1 w-full rounded-md border border-border bg-input p-2 text-sm" value={sourceChat} onChange={e => { setSourceChat(e.target.value); setDraft(d => ({ ...d, messageIds: '' })); }}><option value="">{type === 'Text' ? 'None — send my message to all selected groups' : 'Select source'}</option>{sources.map(g => <option key={g.chatId} value={g.chatId}>{g.title}</option>)}</select></label>
           <div className="space-y-2 text-xs">
             <p>Authorized Accounts ({order.length} of {accountRows.length} used for forwarding)</p>
             {accountApi.query.error && <p role="alert" className="break-words text-destructive">{accountApi.query.error.message}</p>}
@@ -261,10 +267,13 @@ function Index() {
           {discovery.query.error && <p role="alert" className="break-words text-xs text-destructive">{discovery.query.error.message}</p>}
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" disabled={discoveryBusy || !scannable.length || scanning} onClick={() => void discoveryAction('sync')}>{scanning ? 'Scanning…' : 'Scan All Accounts'}</Button>
-            <Button variant="outline" size="sm" disabled={discoveryBusy || discovery.query.isFetching} onClick={() => { setNotice(''); void discovery.query.refetch(); void accountApi.refresh(); }}>Refresh</Button>
             <Button variant="outline" size="sm" disabled={discoveryBusy || !scanAccounts.length} onClick={() => void discoveryAction('save')}>Save Destinations</Button>
           </div>
-          {type !== 'Text' && <label className="block text-xs">Source Message IDs<input aria-label="Source message IDs" value={draft.messageIds} onChange={e => setDraft({ ...draft, messageIds: e.target.value })} placeholder="101, 102 — existing Telegram source messages" className="mt-1 w-full rounded-md border border-border bg-input p-2 text-sm" /></label>}
+          {type !== 'Text' && sourceChat && (sourcePick ? <div className="space-y-2">
+            <p className="text-xs font-semibold">Messages to Forward</p>
+            <MessagePicker accountId={sourcePick.account_id} sourceId={sourcePick.id} selected={pickedIds} onChange={ids => setDraft(d => ({ ...d, messageIds: ids.join(', ') }))} max={forwardApi.settings.messageLimit} />
+            <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={draft.asCopy} onChange={e => setDraft(d => ({ ...d, asCopy: e.target.checked }))} className="mt-0.5" /><span>Send as a copy without the original sender name<span className="block text-xs text-muted-foreground">Off: Telegram's own forward keeps the sender name, formatting, captions and media. Protected messages can be neither forwarded nor copied.</span></span></label>
+          </div> : <p className="text-xs text-destructive">None of the selected accounts can read this source chat.</p>)}
         </section>
         <section className="glass overflow-hidden rounded-2xl">
           <Link to="/groups" className="flex items-center justify-between border-b border-border p-3 font-semibold">Select Groups ({groups.length}) <span className="text-xs text-primary">Manage →</span></Link>
@@ -273,8 +282,7 @@ function Index() {
             <select aria-label="Filter groups by account" value={accountFilter} onChange={e => setAccountFilter(e.target.value)} className="min-w-0 rounded-md border border-border bg-input p-2 text-sm"><option value="">All accounts</option>{accountRows.filter(r => r.scan).map(r => <option key={r.view.id} value={r.view.id}>{label(r.view.id)}</option>)}</select>
           </div>
           <div className="flex items-center gap-3 border-b border-border p-3 text-sm">
-            <Box on={allOn} label={allOn ? 'Deselect all shown groups' : 'Select all shown groups'} onClick={() => allOn ? deselectAll() : selectAll()} />
-            <span className="min-w-0 flex-1">Select All Groups ({visibleSendable.length} sendable shown)<span className={`block text-xs ${tooMany ? "text-destructive" : "text-muted-foreground"}`}>{selectedCount} selected · max {maxGroups} per task</span></span>
+            <span className="min-w-0 flex-1">{visibleSendable.length} sendable groups shown<span className={`block text-xs ${tooMany ? "text-destructive" : "text-muted-foreground"}`}>{selectedCount} selected · up to {maxGroups} per sending account</span></span>
             <Button variant="outline" size="sm" disabled={!visibleSendable.length} onClick={selectAll}>Select All</Button>
             <Button variant="outline" size="sm" disabled={!selectedCount} onClick={deselectAll}>Deselect All</Button>
           </div>
@@ -285,7 +293,7 @@ function Index() {
               <div className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/30 font-bold">{g.title[0]}</div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold">{g.title}</p>
-                <p className="break-words text-xs text-muted-foreground">ID {g.chatId} · {g.type === 'supergroup' ? 'Supergroup' : 'Group'} · {g.members?.toLocaleString() ?? "Unknown"} members</p>
+                <p className="break-words text-xs text-muted-foreground">ID {g.chatId} · {g.type === 'supergroup' ? 'Supergroup' : g.type === 'channel' ? 'Channel' : 'Group'} · {g.members?.toLocaleString() ?? "Unknown"} members</p>
                 <p className="break-words text-xs text-accent-foreground">{sender ? `Sends via ${label(sender.accountId)} · Member` : why}{g.links.length > 1 ? ` · seen by ${g.links.length} accounts` : ''}</p>
               </div>
               <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold ${sender ? 'bg-success text-success-foreground' : 'bg-muted text-muted-foreground'}`}>{sender ? 'Can send' : g.links.some(l => l.permission === 'allowed') ? 'Not selected' : 'Unverified'}</span>
@@ -294,7 +302,7 @@ function Index() {
           {!visible.length && <p className="p-3 text-sm text-muted-foreground">{discovery.query.isPending ? 'Loading groups…' : groups.length ? 'No groups match this search or account filter' : 'No sendable groups found yet — scan your accounts'}</p>}
         </section>
 
-        {(() => { const why = !forwardApi.settings.enabled ? 'Forwarding is turned off right now' : limits.daily === 0 ? 'Your plan has no daily forwards left' : !accountRows.length ? 'Connect a Telegram account first' : !eligibleIds.length ? 'No eligible account: fix the reason shown under each account' : !order.length ? 'Select at least one account for forwarding' : type !== 'Text' && !sourceChat ? 'Select a Source Group first (needed for Photo/Video/File/Poll)' : groups.length === 0 ? 'No groups available for forwarding' : !selectedCount ? 'Select at least one group' : tooMany ? `${selectedCount} groups selected, but one task can send to at most ${maxGroups}. Unselect ${selectedCount - maxGroups} groups.` : type === 'Text' && !msg.trim() ? 'Write a message first' : ''; return why ? <p role="status" className="text-center text-sm text-destructive">{why}</p> : null; })()}
+        {(() => { const why = !forwardApi.settings.enabled ? 'Forwarding is turned off right now' : limits.daily === 0 ? 'Your plan has no daily forwards left' : !accountRows.length ? 'Connect a Telegram account first' : !eligibleIds.length ? 'No eligible account: fix the reason shown under each account' : !order.length ? 'Select at least one account for forwarding' : type !== 'Text' && !sourceChat ? 'Select a Source Group first (needed for Photo/Video/File/Poll)' : groups.length === 0 ? 'No groups available for forwarding' : !selectedCount ? 'Select at least one group' : tooMany ? overLimit.map(([id, n]) => `${label(id)}: ${n} groups selected, limit ${maxGroups} (set by ${groupCap.source}). Unselect ${n - maxGroups}.`).join(' ') : type === 'Text' && !msg.trim() ? 'Write a message first' : ''; return why ? <p role="status" className="text-center text-sm text-destructive">{why}</p> : null; })()}
         {notice && <p role="status" aria-live="polite" aria-atomic="true" className="break-words text-center text-sm text-gold">{notice}</p>}
         <Button aria-busy={starting} disabled={starting || !forwardApi.settings.enabled || limits.daily === 0 || !order.length || (type !== 'Text' && !sourceChat) || !selectedCount || tooMany || (type === 'Text' && !msg.trim())} onClick={() => void start()} className="btn-glow flex h-auto min-h-20 w-full items-center justify-center gap-3 rounded-full py-4">
           <Rocket className="size-8" />

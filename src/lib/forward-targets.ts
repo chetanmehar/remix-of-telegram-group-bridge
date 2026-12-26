@@ -5,13 +5,13 @@ import type { DiscoveredDialog } from './backend/dialog-discovery';
 export type GroupAccountLink = { accountId: string; dialogId: string; permission: DiscoveredDialog['send_permission']; reason: string; membership: string };
 export type UnifiedGroup = { chatId: string; title: string; type: string; members: number | null; links: GroupAccountLink[] };
 
-const destinationType = (d: DiscoveredDialog) => d.type === 'group' || d.type === 'supergroup';
+const destinationType = (d: DiscoveredDialog, allowChannels: boolean) => d.type === 'group' || d.type === 'supergroup' || (allowChannels && d.type === 'channel');
 
-/** One row per Telegram chat, keeping every account that sees it. Channels and denied rows never appear. */
-export function unifyGroups(items: DiscoveredDialog[]): UnifiedGroup[] {
+/** One row per Telegram chat, keeping every account that sees it. Denied rows never appear; channels only when the Owner allows them. */
+export function unifyGroups(items: DiscoveredDialog[], allowChannels = false): UnifiedGroup[] {
   const byChat = new Map<string, UnifiedGroup>();
   for (const d of items) {
-    if (d.access_status !== 'accessible' || !destinationType(d) || d.send_permission === 'denied') continue;
+    if (d.access_status !== 'accessible' || !destinationType(d, allowChannels) || d.send_permission === 'denied') continue;
     const group = byChat.get(d.telegram_chat_id) ?? { chatId: d.telegram_chat_id, title: d.title, type: d.type, members: d.member_count, links: [] };
     if (!group.links.some(l => l.accountId === d.account_id)) group.links.push({ accountId: d.account_id, dialogId: d.id, permission: d.send_permission, reason: d.send_reason, membership: d.membership });
     if (group.members == null && d.member_count != null) group.members = d.member_count;
@@ -66,4 +66,24 @@ export function planSends(selectedChatIds: Iterable<string>, groups: UnifiedGrou
 /** Selection kept across refreshes and filters, limited to groups that are still sendable. */
 export function effectiveSelection(selected: Set<string>, groups: UnifiedGroup[], accountOrder: string[]) {
   return groups.filter(g => selected.has(g.chatId) && senderFor(g, accountOrder)).map(g => g.chatId);
+}
+
+/** How many selected groups each sending account would receive, to compare with the per-task limit. */
+export function perAccountCounts(selectedChatIds: Iterable<string>, groups: UnifiedGroup[], accountOrder: string[]) {
+  const { perAccount } = planSends(selectedChatIds, groups, accountOrder);
+  return new Map([...perAccount].map(([id, list]) => [id, list.length]));
+}
+/** Select every shown sendable group without pushing any sending account past the per-task limit. */
+export function selectWithinLimit(current: string[], candidates: UnifiedGroup[], groups: UnifiedGroup[], accountOrder: string[], max: number) {
+  const next = new Set(current), counts = perAccountCounts(current, groups, accountOrder);
+  let skipped = 0;
+  for (const g of candidates) {
+    if (next.has(g.chatId)) continue;
+    const sender = senderFor(g, accountOrder);
+    if (!sender) continue;
+    const used = counts.get(sender.accountId) ?? 0;
+    if (used >= max) { skipped++; continue; }
+    counts.set(sender.accountId, used + 1); next.add(g.chatId);
+  }
+  return { next, skipped };
 }

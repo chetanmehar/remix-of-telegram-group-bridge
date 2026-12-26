@@ -58,7 +58,6 @@ function AnalyticsPage() {
           <Crown className="size-6 text-gold" fill="currentColor" />
           <div className="min-w-0 flex-1"><p className="truncate font-semibold">Yonic Forward Pro</p><p className="text-xs text-muted-foreground">Mini App</p></div>
           <span className="flex items-center gap-1 rounded-full border border-gold px-3 py-1 text-sm font-bold"><Crown className="size-4 text-gold" /> {data ? "Account" : "—"}</span>
-          <Bell className="size-5" />
         </header>
 
         <div className="flex items-center justify-center gap-3">
