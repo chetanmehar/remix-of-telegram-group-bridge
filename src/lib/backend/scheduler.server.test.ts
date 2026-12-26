@@ -25,6 +25,7 @@ function fakeDb(rows: Record<string, Row[]>) {
       insertOne: async (d: Row) => { if (failInsert === n) throw new Error("network timeout"); if (dup(n, d)) throw Object.assign(new Error("dup"), { code: 11000 }); data.push({ _id: new ObjectId(), ...d }); return { acknowledged: true }; },
       updateOne: async (f: Row, u: Row, o: Row = {}) => { const d = data.find(x => match(x, f)); if (!d) { if (o.upsert) data.push({ ...f, ...u.$set }); return { matchedCount: 0, modifiedCount: 0 }; } apply(d, u); return { matchedCount: 1, modifiedCount: 1 }; },
       findOneAndUpdate: async (f: Row, u: Row, o: Row = {}) => { const c = data.filter(x => match(x, f)); if (o.sort) { const [k, v] = Object.entries(o.sort)[0]!; c.sort((a, b) => (a[k] > b[k] ? 1 : -1) * (v as number)); } const d = c[0]; if (!d) return null; apply(d, u); return { ...d }; },
+      updateMany: async (f: Row, u: Row) => { const c = data.filter(x => match(x, f)); c.forEach(d => apply(d, u)); return { matchedCount: c.length, modifiedCount: c.length }; },
       deleteOne: async (f: Row) => { const i = data.findIndex(x => match(x, f)); if (i >= 0) data.splice(i, 1); return { deletedCount: i >= 0 ? 1 : 0 }; },
     };
   } } as unknown as Db;
@@ -139,6 +140,42 @@ describe("task management and authorization", () => {
 });
 
 describe("persistent worker", () => {
+  const runs = (id: string) => rows["forwarding_tasks"]!.filter(f => f.scheduledTaskId === id);
+  it("a recurring campaign never stacks runs: an occurrence is skipped while the previous run is still sending", async () => {
+    const t = await sch.createTask(db, owner, { task: task({ schedule: sched({ mode: "interval", intervalMinutes: 15 }) }), idempotencyKey: "key-00001" }, now());
+    clock = Date.parse("2026-12-10T04:31:00Z"); await engine().tick(); expect(runs(t.id)).toHaveLength(1);
+    runs(t.id)[0].status = "running";
+    clock = Date.parse("2026-12-10T04:46:00Z"); await engine().tick();
+    expect(runs(t.id)).toHaveLength(1); expect(rows["task_execution_logs"]!.some(l => l.outcome === "skipped")).toBe(true);
+    expect(rows["scheduled_tasks"]![0]).toMatchObject({ status: "pending", occurrence: 3 });
+    runs(t.id)[0].status = "completed";
+    clock = Date.parse("2026-12-10T05:01:00Z"); await engine().tick(); expect(runs(t.id)).toHaveLength(2);
+    expect(new Set(runs(t.id).map(r => r.idempotencyKey)).size).toBe(2);
+  });
+  it("subscription expiry stops a recurring campaign: no run is handed to the Worker", async () => {
+    const t = await sch.createTask(db, owner, { task: task(), idempotencyKey: "key-00001" }, now());
+    rows["users"]![0].subscription_expires_at = new Date(clock - 1000);
+    clock = Date.parse("2026-12-10T04:31:00Z"); await engine().tick();
+    expect(runs(t.id)).toHaveLength(0); expect(rows["scheduled_tasks"]![0]).toMatchObject({ status: "failed" }); expect(rows["scheduled_tasks"]![0].last_error).toContain("Subscription expired");
+    clock += 86400000; await engine().tick(); expect(runs(t.id)).toHaveLength(0);
+  });
+  it("Cancel stops the run that is still sending and cancels its unsent deliveries; Pause pauses it", async () => {
+    const t = await sch.createTask(db, owner, { task: task(), idempotencyKey: "key-00001" }, now());
+    clock = Date.parse("2026-12-10T04:31:00Z"); await engine().tick();
+    const run = runs(t.id)[0]; run.status = "running";
+    rows["forwarding_queue"] = [{ taskId: String(run._id), status: "sent" }, { taskId: String(run._id), status: "queued" }, { taskId: "another-task", status: "queued" }];
+    await sch.controlTask(db, user, t.id, { action: "pause" }, now()); expect(run.status).toBe("paused");
+    expect(rows["forwarding_queue"]!.map(j => j.status)).toEqual(["sent", "queued", "queued"]);
+    await sch.controlTask(db, user, t.id, { action: "cancel" }, now()); expect(run.status).toBe("stopped");
+    expect(rows["forwarding_queue"]!.map(j => j.status)).toEqual(["sent", "cancelled", "queued"]);
+    clock += 86400000; await engine().tick(); expect(runs(t.id)).toHaveLength(1);
+  });
+  it("another user cannot pause or cancel someone else's campaign or its runs", async () => {
+    const t = await sch.createTask(db, owner, { task: task(), idempotencyKey: "key-00001" }, now());
+    clock = Date.parse("2026-12-10T04:31:00Z"); await engine().tick(); runs(t.id)[0].status = "running";
+    await expect(sch.controlTask(db, other, t.id, { action: "cancel" }, now())).rejects.toMatchObject({ status: 404 });
+    expect(runs(t.id)[0].status).toBe("running");
+  });
   it("hands a due forwarding run to the forwarding engine once and schedules the next run", async () => {
     const t = await sch.createTask(db, owner, { task: task(), idempotencyKey: "key-00001" }, now());
     clock = Date.parse("2026-12-10T04:31:00Z"); await engine().tick();

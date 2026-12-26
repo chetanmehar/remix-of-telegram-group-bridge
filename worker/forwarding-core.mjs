@@ -25,6 +25,14 @@ export function nextSendTime({ now, taskDelay, minDelay, speed, accountInterval,
  if (![now, taskDelay, minDelay, speed, accountInterval, groupDelay, lastAttemptAt, floodUntil].every(Number.isFinite) || speed <= 0) throw new Error('Invalid forwarding timing');
  return Math.max(now, floodUntil, lastAttemptAt + Math.max(1000, taskDelay * 1000, minDelay * 1000, 1000 / speed, accountInterval, groupDelay * 1000));
 }
+// A task stops when its owner's paid plan has lapsed, or when it was created under a paid plan and the owner is back on free.
+export function subscriptionStop(user, planCode, now) {
+ const code = user?.subscription_id ?? 'free', ends = user?.subscription_expires_at ? new Date(user.subscription_expires_at).getTime() : null;
+ const lapsed = code !== 'free' && ends !== null && ends <= now, downgraded = Boolean(planCode) && planCode !== 'free' && code === 'free';
+ return lapsed || downgraded ? 'Subscription expired; forwarding stopped. Renew the plan, then press Resume' : '';
+}
+// Daily counters use the UTC date, so a reached daily limit clears at the next UTC midnight.
+export function nextUtcDay(now) { const d = new Date(now); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1); }
 export function acknowledgementIds(result, randomId) {
  if (result?.className === 'UpdateShortSentMessage' && Number.isInteger(result.id) && result.id > 0) return [result.id];
  const ids = [];

@@ -29,7 +29,8 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : "Something wen
 const pad = (n: number) => String(n).padStart(2, "0");
 const localNow = (mins = 10) => { const d = new Date(Date.now() + mins * 60000); return { date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`, time: `${pad(d.getHours())}:${pad(d.getMinutes())}` }; };
 const DURATIONS: Record<string, number | null> = { "No Limit": null, "1 Day": 1, "7 Days": 7, "30 Days": 30 };
-const REPEAT_MODES: Record<string, string> = { Once: "once", Daily: "daily", Weekly: "weekly", Monthly: "monthly", "Every Hour": "interval" };
+const REPEAT_EVERY: Record<string, number> = { "Every 15 Minutes": 15, "Every 30 Minutes": 30, "Every Hour": 60, "Every 6 Hours": 360, "Every 12 Hours": 720 };
+const REPEAT_MODES: Record<string, string> = { Once: "once", ...Object.fromEntries(Object.keys(REPEAT_EVERY).map(k => [k, "interval"])), Daily: "daily", Weekly: "weekly", Monthly: "monthly" };
 const plus = (date: string, time: string, days: number) => { const d = new Date(`${date}T${time}:00`); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 function SchedulePage() {
@@ -60,11 +61,11 @@ function SchedulePage() {
   const draft = () => {
     const mode = REPEAT_MODES[repeat] ?? "once", days = DURATIONS[duration];
     return { name: name.trim() || (sources.find(s => s.id === sourceId)?.name ?? "").slice(0, 60), action: "forward", sourceId, enabled: true, maxRetries: 3, retryDelaySec: 60, failureAction: "fail" as const,
-      schedule: { mode, startLocal: `${date}T${time}`, timezone: tz, ...(mode === "interval" ? { intervalMinutes: 60 } : {}), expiresLocal: days ? plus(date, time, days) : null } };
+      schedule: { mode, startLocal: `${date}T${time}`, timezone: tz, ...(mode === "interval" ? { intervalMinutes: REPEAT_EVERY[repeat] ?? 60 } : {}), expiresLocal: days ? plus(date, time, days) : null } };
   };
   const save = useMutation({ mutationFn: () => (editing ? editTaskApi(false, editing.id, draft(), editing.revision) : createTaskApi(false, draft(), key)), onSuccess: (t) => { setNote(`${editing ? "Updated" : "Scheduled"} "${t.name}" · next run ${fmtWhen(t.nextRunAt)}`); reset(); refresh(); }, onError: e => setNote(errText(e)) });
   const act = useMutation({ mutationFn: ({ id, a }: { id: string; a: "pause" | "resume" | "run_now" | "cancel" | "delete" | "duplicate" }) => (a === "delete" ? deleteTaskApi(false, id) : a === "duplicate" ? duplicateTaskApi(false, id) : controlTaskApi(false, id, a)), onSuccess: (_d, v) => { setNote(`Done: ${v.a.replace("_", " ")}`); refresh(); }, onError: e => setNote(errText(e)) });
-  const startEdit = (t: Task) => { setEditing(t); setName(t.name); setSourceId(t.sourceId); const [d = "", tm = ""] = t.schedule.startLocal.split("T"); setDate(d); setTime(tm); setTz(t.schedule.timezone); setRepeat(Object.entries(REPEAT_MODES).find(([, v]) => v === t.schedule.mode)?.[0] ?? "Once"); setDuration("No Limit"); };
+  const startEdit = (t: Task) => { setEditing(t); setName(t.name); setSourceId(t.sourceId); const [d = "", tm = ""] = t.schedule.startLocal.split("T"); setDate(d); setTime(tm); setTz(t.schedule.timezone); setRepeat(t.schedule.mode === "interval" ? Object.entries(REPEAT_EVERY).find(([, v]) => v === t.schedule.intervalMinutes)?.[0] ?? "Every Hour" : Object.entries(REPEAT_MODES).find(([, v]) => v === t.schedule.mode)?.[0] ?? "Once"); setDuration("No Limit"); };
   const STATS = [
     { v: String(st?.pending ?? 0), l: "Scheduled", I: Clock, t: "stat-purple" }, { v: String(st?.paused ?? 0), l: "Paused", I: Pause, t: "stat-blue" },
     { v: String(st?.running ?? 0), l: "Running", I: RefreshCw, t: "stat-green" }, { v: String(st?.completed ?? 0), l: "Completed", I: CheckCircle2, t: "stat-blue" },
@@ -86,7 +87,7 @@ function SchedulePage() {
           <div><h1 className="text-lg font-bold">Message Scheduler & Automation</h1><p className="text-xs text-muted-foreground">Schedule, Auto Forward, Repeat & Smart Campaigns</p></div>
         </div>
 
-        <p className="text-xs text-muted-foreground">Next run: {st?.nextRunAt ? `${fmtWhen(st.nextRunAt)} · ${st.nextTaskName}` : "—"} · plan limits apply · sending speed follows Telegram limits</p>
+        <p className="text-xs text-muted-foreground">Schedules run on the server and continue when this app is closed. Next run: {st?.nextRunAt ? `${fmtWhen(st.nextRunAt)} · ${st.nextTaskName}` : "—"} · plan limits apply · sending speed follows Telegram limits</p>
         <section className="grid grid-cols-4 gap-2">
           {STATS.map(({ v, l, I, t }) => (
             <div key={l} className={`${t} flex items-center gap-1.5 rounded-xl border p-2`}>
@@ -141,7 +142,7 @@ function SchedulePage() {
                   <td className="p-1.5 text-center">{i + 1}</td>
                   <td className="max-w-28"><button onClick={() => setOpen(open === t.id ? null : t.id)} className="block w-full truncate text-left underline-offset-2 hover:underline">{t.name}</button>{t.lastError && <span className="flex items-center gap-0.5 text-[9px] text-destructive"><AlertTriangle className="size-3" />{t.lastError.slice(0, 40)}</span>}</td>
                   <td className="text-center">{fmtWhen(t.nextRunAt)}</td>
-                  <td className="text-center">{MODE_LABEL[t.schedule.mode]}</td>
+                  <td className="text-center">{t.schedule.mode === "interval" && t.schedule.intervalMinutes ? `Every ${t.schedule.intervalMinutes >= 60 ? `${t.schedule.intervalMinutes / 60} h` : `${t.schedule.intervalMinutes} min`}` : MODE_LABEL[t.schedule.mode]}</td>
                   <td className={`text-center ${t.status === "pending" ? "text-success" : t.status === "failed" ? "text-destructive" : "text-accent-foreground"}`}>● {STATUS_LABEL[t.status]}</td>
                   <td><div className="flex flex-wrap justify-center gap-1">
                     <button aria-label={`Edit ${t.name}`} className="flex min-h-9 items-center gap-1 rounded-lg border border-border px-2 text-[11px]" onClick={() => startEdit(t)}><Pencil className="size-3.5" />Edit</button>

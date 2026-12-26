@@ -63,3 +63,11 @@ Steps 1–17 remain intact. No Step 19 work.
 ## UI cleanup (unused buttons)
 - [x] Removed dead, duplicate and decorative controls on Mini App pages and Owner Accounts/Groups/Integrations/Forwarding; removed vs retained listed in the report.
 - [ ] Owner table row actions (Broadcasts, Notifications, Content, Referrals, Plans, Scheduler, Database) are still icon-only: awaiting your decision to convert them to text labels.
+
+## Persistent background forwarding
+- [x] Worker stops tasks on plan expiry, revoked authorization or a disabled account, keeping unsent destinations pending for Resume.
+- [x] Reached daily limits wait for the next UTC day instead of failing destinations.
+- [x] Recurring schedules: selectable interval (15 min – monthly), one run at a time, stop on plan expiry, Pause/Cancel reach the running send.
+- [x] Tests for persistence, restart recovery, expiry, Stop and duplicate prevention (139 Worker + 654 app); report BACKGROUND-FORWARDING-REPORT.md.
+- [ ] Live restart/delivery test on Koyeb with real Telegram and Atlas: blocked from here; needs redeploy of web + Worker.
+

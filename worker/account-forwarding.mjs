@@ -1,7 +1,7 @@
 import { Api, utils } from 'teleproto';
 import bigInt from 'big-integer';
 import { createHash } from 'node:crypto';
-import { acknowledgementIds } from './forwarding-core.mjs';
+import { acknowledgementIds, nextUtcDay } from './forwarding-core.mjs';
 import { permittedAccountDialog } from './group-access.mjs';
 import { ObjectId } from 'mongodb';
 import { authorizedAccount, leaseAccount, releaseAccount, openAccount, failAccount, authFailure } from './account-runtime.mjs';
@@ -15,9 +15,9 @@ export async function taskAccount(db, task, workerId) {
   const id = task.accountIds[0], lease = `${workerId}:task:${task._id}`;
   const account = await leaseAccount(db, id, lease, 300000);
   if (!account) { const error = new Error('Account is busy or waiting for Telegram'); error.accountBusy = true; throw error; }
-  if (!authorizedAccount({ ...account, last_checked_at: new Date() }, task.ownerTelegramId)) { await releaseAccount(db, id, lease); throw Object.assign(new Error('Account is disabled, disconnected or unauthorized'), { permissionError: true }); }
+  if (!authorizedAccount({ ...account, last_checked_at: new Date() }, task.ownerTelegramId)) { await releaseAccount(db, id, lease); throw Object.assign(new Error('Account is disabled, disconnected or unauthorized'), { permissionError: true, taskBlock: true }); }
   const originalOwner = await db.collection('users').findOne({ telegram_id: account.user_id, account_status: 'active' });
-  if (!originalOwner) { await releaseAccount(db, id, lease); throw Object.assign(new Error('Account owner is not active'), { permissionError: true }); }
+  if (!originalOwner) { await releaseAccount(db, id, lease); throw Object.assign(new Error('Account owner is not active'), { permissionError: true, taskBlock: true }); }
   try { const client = await openAccount(account); const invoke = client.invoke.bind(client); client.invoke = (request, dcId, options = {}) => invoke(request, dcId, { timeout: 30000, maxRetryCount: 0, ...options }); await db.collection('telegram_accounts').updateOne({ _id: account._id, lease_owner: lease }, { $set: { last_checked_at: new Date() } }); return { id, lease, account, client, async close() { await client.disconnect().catch(() => {}); await releaseAccount(db, id, lease); } }; }
   catch (e) { await failAccount(db, account, e); await releaseAccount(db, id, lease); throw e; }
 }
@@ -55,8 +55,8 @@ export async function sendAccountMessage(db, context, task, chatId, messageId, o
   const col = db.collection('telegram_accounts');
   const account = await col.findOne({ _id: new ObjectId(context.id), lease_owner: context.lease, lease_until: { $gt: new Date() } });
   // Freshness comes from the live getMe below, so a run of failed sends cannot age the session out mid-task.
-  if (!authorizedAccount(account && { ...account, last_checked_at: new Date() }, task.ownerTelegramId)) throw new Error('Account is disabled, disconnected or no longer authorized for this task');
-  const user = await requireWorkerAuthorization(db, task.ownerTelegramId);
+  if (!authorizedAccount(account && { ...account, last_checked_at: new Date() }, task.ownerTelegramId)) throw Object.assign(new Error('Account is disabled, disconnected or no longer authorized for this task'), { permissionError: true, taskBlock: true });
+  const user = await requireWorkerAuthorization(db, task.ownerTelegramId).catch(error => { throw Object.assign(error, { taskBlock: true }); });
   const me = await cached(context, 'me', 60000, () => context.client.getMe()); context.client._yfpIdentity = me;
   if (Number(me.id) !== account.telegram_user_id) throw new Error('AUTH_KEY_INVALID');
   await col.updateOne({ _id: account._id, lease_owner: context.lease }, { $set: { last_checked_at: new Date() } });
@@ -73,16 +73,21 @@ export async function sendAccountMessage(db, context, task, chatId, messageId, o
   const globalCap = (v) => (Number.isInteger(v) && v >= 0 ? v : Infinity);
   const cap = Math.min(Number(account.daily_limit ?? 0), globalCap(sysLimits.accountDailyLimit));
   const reserved = await col.updateOne({ _id: account._id, lease_owner: context.lease, enabled: true, forwarding_enabled: true, connection_status: 'connected', daily_used: { $lt: cap } }, { $inc: { daily_used: 1 }, $set: { lease_until: new Date(Date.now() + 300000) } });
-  if (!reserved.matchedCount) throw new Error('Account daily limit reached or access changed');
+  if (!reserved.matchedCount) {
+    // A reached limit waits for the next UTC day instead of failing destinations; a missing limit or changed access stops the task.
+    const state = await col.findOne({ _id: account._id });
+    if (cap > 0 && state?.lease_owner === context.lease && state.enabled && state.forwarding_enabled && state.connection_status === 'connected' && Number(state.daily_used ?? 0) >= cap) throw Object.assign(new Error('Account daily sending limit reached; continues automatically after 00:00 UTC'), { limitUntil: nextUtcDay(Date.now()) });
+    throw Object.assign(new Error(cap > 0 ? 'Account access changed' : 'The Owner has not set a daily sending limit for this Telegram account'), { permissionError: true, taskBlock: true });
+  }
   const expired = user.subscription_expires_at && new Date(user.subscription_expires_at).getTime() <= Date.now();
   const plan = await db.collection('plans').findOne({ code: expired ? 'free' : user.subscription_id, active: true });
   const userCap = Math.min(Number(user.forwarding_limits?.daily ?? Infinity), Number(plan?.limits?.dailyMessages ?? 0), globalCap(sysLimits.dailyForwards));
   const month = today.slice(0, 7), monthlyCap = Math.min(Number(plan?.limits?.monthlyMessages ?? 0), globalCap(sysLimits.monthlyForwards));
   const userReserve = await db.collection('users').updateOne({ _id: user._id, account_status: 'active', $expr: { $and: [{ $lt: [{ $cond: [{ $eq: ['$forwarding_usage_date', today] }, { $ifNull: ['$forwarding_attempts', 0] }, 0] }, userCap] }, { $lt: [{ $cond: [{ $eq: ['$forwarding_usage_month', month] }, { $ifNull: ['$forwarding_monthly_attempts', 0] }, 0] }, monthlyCap] }] } }, [{ $set: { forwarding_usage_month: month, forwarding_monthly_attempts: { $add: [{ $cond: [{ $eq: ['$forwarding_usage_month', month] }, { $ifNull: ['$forwarding_monthly_attempts', 0] }, 0] }, 1] }, forwarding_usage_date: today, forwarding_attempts: { $add: [{ $cond: [{ $eq: ['$forwarding_usage_date', today] }, { $ifNull: ['$forwarding_attempts', 0] }, 0] }, 1] } } }]);
-  if (!userReserve.matchedCount) throw new Error('User forwarding limit reached');
+  if (!userReserve.matchedCount) throw userCap > 0 && monthlyCap > 0 ? Object.assign(new Error('Your plan sending limit is reached; continues automatically after 00:00 UTC'), { limitUntil: nextUtcDay(Date.now()) }) : Object.assign(new Error('Your plan does not include forwarding messages'), { permissionError: true, taskBlock: true });
   const freshTask = await db.collection('forwarding_tasks').findOne({ _id: task._id, status: 'running' });
   const freshAccount = await col.findOne({ _id: account._id, lease_owner: context.lease, enabled: true, forwarding_enabled: true, connection_status: 'connected' });
-  if (!freshTask || !authorizedAccount(freshAccount, task.ownerTelegramId)) throw new Error('Task or account access changed');
+  if (!freshTask || !authorizedAccount(freshAccount, task.ownerTelegramId)) throw Object.assign(new Error('Task or account access changed'), { permissionError: true, taskBlock: true });
   for (const [id, source] of [...(task.sourceChatId ? [[task.sourceChatId, true]] : []), [chatId, false]]) {
     const dialog = await db.collection('telegram_account_dialogs').findOne({ account_id: context.id, telegram_chat_id: id });
     if (dialog && !await permittedAccountDialog(db, task.ownerTelegramId, id, context.id, source)) throw new Error('Discovered group access changed before submission');

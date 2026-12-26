@@ -5,6 +5,7 @@ import { ObjectId } from 'mongodb';
 import { nextOccurrence, retryDelayMs, isTemporary, PermanentError } from './scheduler-core.mjs';
 import { broadcastAudienceFilter } from './broadcast-core.mjs';
 import { requireWorkerAuthorization } from './authorization.mjs';
+import { subscriptionStop } from './forwarding-core.mjs';
 
 export const SCHEDULER_LEASE_MS = 60000;
 const dup = e => e && e.code === 11000;
@@ -32,7 +33,7 @@ export function schedulerEngine(db, { workerId, clock = () => Date.now(), stoppi
     }
   }
 
-  async function forwardOccurrence(t, key, g) {
+  async function forwardOccurrence(t, key, g, info = {}) {
     if (!g.forwarding) throw new Error('Forwarding is disabled by the Owner');
     const src = await db.collection('forwarding_tasks').findOne({ _id: new ObjectId(t.source_id), deletedAt: { $exists: false } });
     if (!src) throw new PermanentError('The source forwarding task no longer exists');
@@ -42,12 +43,18 @@ export function schedulerEngine(db, { workerId, clock = () => Date.now(), stoppi
     catch (error) { throw new PermanentError(error?.message ?? 'The task owner is not authorized'); }
     const existing = await db.collection('forwarding_tasks').findOne({ ownerTelegramId: src.ownerTelegramId, idempotencyKey: key });
     if (existing) return String(existing._id);
+    // Recurring campaigns stop when the owner's paid plan lapses (the Owner is never gated by a plan).
+    const stop = String(src.ownerTelegramId) === String(process.env.OWNER_TELEGRAM_ID ?? '') ? '' : subscriptionStop(user, src.planCode, clock());
+    if (stop) throw new PermanentError(stop);
+    // One run at a time per campaign: an occurrence that falls while the previous run is still sending is skipped, never stacked.
+    const busy = await db.collection('forwarding_tasks').findOne({ scheduledTaskId: String(t._id), deletedAt: { $exists: false }, status: { $in: ['scheduled', 'queued', 'running'] } });
+    if (busy) { info.message = 'Skipped: the previous run of this campaign is still sending'; return null; }
     const plan = await db.collection('plans').findOne({ code: user.subscription_id ?? 'free' });
     const active = await db.collection('forwarding_tasks').countDocuments({ ownerTelegramId: src.ownerTelegramId, deletedAt: { $exists: false }, status: { $in: ['scheduled', 'queued', 'running', 'paused'] } });
     if (active >= Number(plan?.limits?.forwardingTasks ?? 0)) throw new Error('Active forwarding-task limit reached; will retry later');
     const now = date(), doc = { _id: new ObjectId(), schemaVersion: 2, name: `${src.name} (scheduled)`.slice(0, 100), ownerTelegramId: src.ownerTelegramId, sourceId: src.sourceId, targetIds: src.targetIds, sourceChatId: src.sourceChatId, targetChatIds: src.targetChatIds,
       accountIds: src.accountIds, messageType: src.messageType, customText: src.customText ?? '', messageIds: src.messageIds ?? [], messageLimit: src.messageLimit, delaySec: src.delaySec, includeMedia: src.includeMedia, asCopy: src.asCopy, automatic: false, randomDelay: src.randomDelay, intervalSec: src.intervalSec,
-      runAt: now, nextAttemptAt: now, status: 'queued', idempotencyKey: key, prepared: false, retryCount: 0, lastSourceMessageId: 0, scheduledTaskId: String(t._id), createdAt: now, updatedAt: now };
+      runAt: now, nextAttemptAt: now, status: 'queued', planCode: user.subscription_id ?? 'free', idempotencyKey: key, prepared: false, retryCount: 0, lastSourceMessageId: 0, scheduledTaskId: String(t._id), createdAt: now, updatedAt: now };
     try { await db.collection('forwarding_tasks').insertOne(doc); } catch (e) { if (dup(e)) { const d = await db.collection('forwarding_tasks').findOne({ ownerTelegramId: src.ownerTelegramId, idempotencyKey: key }); if (d) return String(d._id); } throw e; }
     await db.collection('forwarding_logs').insertOne({ taskId: String(doc._id), ownerTelegramId: src.ownerTelegramId, action: 'created', message: 'Queued by the Scheduler; no messages sent yet', actorId: 0, createdAt: now });
     return String(doc._id);
@@ -115,16 +122,16 @@ export function schedulerEngine(db, { workerId, clock = () => Date.now(), stoppi
     if (stopping()) return false;
     const t = await col.findOneAndUpdate({ status: 'pending', enabled: { $ne: false }, next_run_at: { $lte: date() } }, { $set: { status: 'running', lock_owner: workerId, lock_until: new Date(clock() + SCHEDULER_LEASE_MS), updated_at: date() } }, { sort: { next_run_at: 1 }, returnDocument: 'after' });
     if (!t) return false;
-    const occ = t.occurrence ?? 1, key = `sched:${kind}:${t._id}:${occ}`, started = clock();
+    const occ = t.occurrence ?? 1, key = `sched:${kind}:${t._id}:${occ}`, started = clock(), info = {};
     const own = { _id: t._id, lock_owner: workerId, status: 'running' };
     try {
       const g = await gates();
       if (!g.scheduler) throw new Error('The Scheduler is disabled or maintenance is active');
-      const target = kind === 'rule' ? await ruleOccurrence(t, key, g) : t.action === 'broadcast' ? await broadcastOccurrence(t, key, g) : t.action === 'notification' ? await notificationOccurrence(t, key, g) : t.action === 'content' ? await contentOccurrence(t, key, g) : await forwardOccurrence(t, key, g);
+      const target = kind === 'rule' ? await ruleOccurrence(t, key, g) : t.action === 'broadcast' ? await broadcastOccurrence(t, key, g) : t.action === 'notification' ? await notificationOccurrence(t, key, g) : t.action === 'content' ? await contentOccurrence(t, key, g) : await forwardOccurrence(t, key, g, info);
       const next = t.schedule ? nextOccurrence(t.schedule, t.next_run_at, date()) : null;
       const patch = next ? { status: 'pending', next_run_at: next, occurrence: occ + 1, retry_count: 0, last_run_at: date(), last_outcome: 'success' } : { status: 'completed', next_run_at: null, completed_at: date(), last_run_at: date(), last_outcome: 'success', retry_count: 0 };
       await col.updateOne(own, { $set: { ...patch, updated_at: date() }, $inc: { runs: 1 }, $unset: { lock_owner: '', lock_until: '', last_error: '' } });
-      await log({ task_id: String(t._id), kind, occurrence: occ, outcome: 'success', target_type: kind === 'rule' ? 'notification' : t.action, target_id: target, message: target ? 'Handed to the delivery engine; delivery is reported by that engine' : 'No matching users this run', duration_ms: clock() - started });
+      await log({ task_id: String(t._id), kind, occurrence: occ, outcome: info.message ? 'skipped' : 'success', target_type: kind === 'rule' ? 'notification' : t.action, target_id: target, message: target ? 'Handed to the delivery engine; delivery is reported by that engine' : info.message ?? 'No matching users this run', duration_ms: clock() - started });
     } catch (e) {
       const msg = String(e?.message ?? e).slice(0, 300), attempt = (t.retry_count ?? 0) + 1, max = t.max_retries ?? 3;
       if (isTemporary(e) && attempt <= max) {

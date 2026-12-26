@@ -100,7 +100,18 @@ export async function controlTask(db: Db, a: Actor, id: string, body: unknown, n
   if (action === "cancel") { if (["completed", "cancelled"].includes(st)) fail("This task has already finished"); filter = { ...filter, status: { $in: ["pending", "paused", "failed", "running"] } }; set = { ...set, status: "cancelled", enabled: false, next_run_at: null }; }
   const r = await db.collection(T).findOneAndUpdate(filter, { $set: set, $inc: { revision: 1 }, ...(action === "pause" || action === "cancel" ? { $unset: { lock_owner: "", lock_until: "" } } : {}) }, { returnDocument: "after" });
   if (!r) fail("The task changed meanwhile; refresh and try again");
-  await db.collection(L).insertOne({ task_id: id, kind: "task", outcome: `owner_${action}`, actor_id: a.tgId, message: st === "running" && (action === "pause" || action === "cancel") ? "Stopped; an occurrence already handed to a delivery engine is controlled from that engine" : "", created_at: now });
+  // Pause and Cancel also reach the run this campaign already handed to the Worker, so sending really stops. Unsent destinations stay unsent.
+  let runs = 0;
+  if ((action === "pause" || action === "cancel") && ["forward", "group_message"].includes(String(t["action"]))) {
+    const live = await db.collection("forwarding_tasks").find({ scheduledTaskId: id, deletedAt: { $exists: false }, status: { $in: action === "cancel" ? ["scheduled", "queued", "running", "paused"] : ["scheduled", "queued", "running"] } }).toArray();
+    for (const run of live) {
+      const u = await db.collection("forwarding_tasks").updateOne({ _id: run["_id"], status: run["status"] }, { $set: { status: action === "cancel" ? "stopped" : "paused", lastError: action === "cancel" ? "Stopped with its schedule" : "Paused with its schedule; press Resume to finish this run", updatedAt: now } });
+      if (!u.modifiedCount) continue; runs++;
+      if (action === "cancel") await db.collection("forwarding_queue").updateMany({ taskId: String(run["_id"]), status: { $in: ["queued", "retry", "claimed"] } }, { $set: { status: "cancelled", updatedAt: now } });
+      await db.collection("forwarding_logs").insertOne({ taskId: String(run["_id"]), ownerTelegramId: run["ownerTelegramId"], actorId: a.tgId, action: action === "cancel" ? "stop" : "pause", message: `${action === "cancel" ? "stop" : "pause"} requested with its schedule`, createdAt: now });
+    }
+  }
+  await db.collection(L).insertOne({ task_id: id, kind: "task", outcome: `owner_${action}`, actor_id: a.tgId, message: runs ? `${action === "cancel" ? "Stopped" : "Paused"} ${runs} run(s) that were still sending` : "", created_at: now });
   await audit(db, a, action, { id }); return taskDto(r!);
 }
 export async function duplicateTask(db: Db, a: Actor, id: string, now = new Date()) {

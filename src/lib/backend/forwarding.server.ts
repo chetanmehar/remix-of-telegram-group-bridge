@@ -5,6 +5,8 @@ import { requireAuthorizedUser } from './authorization.server';
 import { oid } from './crud.server';
 import { forwardingTaskDecision, loadSettings } from './app-config.server';
 import { accountBlockReason } from './accounts';
+import { isOwnerId } from './telegram-auth';
+import { subscriptionStop } from '../../../worker/forwarding-core.mjs';
 import { forwardCreate, forwardingSettingsSchema, forwardingPrefs, safeForwardingDefaults, forwardAction, forwardScope, nextTaskStatus, publicTask, groupLimitFor, destinationTypes, type ForwardCreate } from './forwarding';
 type Actor = { tgId: number; isOwner: boolean };
 async function transaction<T>(db: Db, fn: (session: import('mongodb').ClientSession) => Promise<T>) { const session = db.client.startSession(); try { const result = await session.withTransaction(() => fn(session)); if (result === undefined) throw new HttpError(500, 'Operation was not committed'); return result; } finally { await session.endSession(); } }
@@ -69,7 +71,7 @@ export async function createForwardTask(db: Db, actor: Actor, input: unknown) {
   const count = await db.collection('forwarding_tasks').countDocuments({ ownerTelegramId: userId, deletedAt: { $exists: false }, status: { $in: ['draft','scheduled','queued','running','paused'] } }, { session });
   if (count >= Number(r.plan['limits']?.forwardingTasks ?? 0)) throw new HttpError(409, 'Your active forwarding-task limit has been reached');
   const now = new Date(), doc = { _id: new ObjectId(), schemaVersion: 2, name: data.name, ownerTelegramId: userId, sourceId: data.sourceId, targetIds: data.targetIds, sourceChatId: r.source ? r.source['telegram_chat_id'] : '', targetChatIds: r.targets.map(g => g['telegram_chat_id']), accountIds: [data.accountId], messageType: data.messageType, customText: data.messageType === 'Custom message' ? data.message : '', messageIds: data.messageIds, messageLimit: data.messageLimit, delaySec: data.delay, includeMedia: data.media, asCopy: data.asCopy, automatic: data.automatic, randomDelay: data.randomDelay, repeat: data.repeat, repeatEverySec: data.repeatEverySec, intervalSec: data.intervalSec,
-   runAt, nextAttemptAt: runAt, status: data.start ? runAt > now ? 'scheduled' : 'queued' : 'draft', idempotencyKey: data.idempotencyKey, prepared: false, retryCount: 0, lastSourceMessageId: 0, createdAt: now, updatedAt: now };
+   planCode: String(r.plan['code'] ?? 'free'), runAt, nextAttemptAt: runAt, status: data.start ? runAt > now ? 'scheduled' : 'queued' : 'draft', idempotencyKey: data.idempotencyKey, prepared: false, retryCount: 0, lastSourceMessageId: 0, createdAt: now, updatedAt: now };
   await db.collection('forwarding_tasks').insertOne(doc, { session });
   await db.collection('forwarding_logs').insertOne({ taskId: String(doc._id), ownerTelegramId: userId, action: 'created', message: 'Task created; no messages sent', actorId: actor.tgId, createdAt: now }, { session });
   await db.collection('activity_logs').insertOne({ telegramId: actor.tgId, action: 'forwarding:create', meta: { taskId: String(doc._id) }, createdAt: now }, { session });
@@ -107,7 +109,9 @@ export async function controlForwardTask(db: Db, actor: Actor, id: string, input
   const settings = await getForwardingSettings(db);
   if(action==='retry' && Number(t['retryCount'] ?? 0) >= settings.maxRetries) throw new HttpError(409,'Task retry limit reached');
   if(action==='retry' && !await db.collection('forwarding_queue').countDocuments({taskId:id,status:'failed',retryable:true})) throw new HttpError(409,'No safely retryable failed jobs; use Resume after correcting preflight access');
-  await resources(db,Number(t['ownerTelegramId']),{accountId:String((t['accountIds'] as string[])[0]),sourceId:String(t['sourceId']),targetIds:t['targetIds'],delay:Number(t['delaySec']),media:t['includeMedia']===true,automatic:t['automatic']===true,messageLimit:Number(t['messageLimit'])},true);
+  await resources(db,Number(t['ownerTelegramId']),{accountId:String((t['accountIds'] as string[])[0]),sourceId:String(t['sourceId']),targetIds:t['targetIds'],delay:Number(t['delaySec']),media:t['includeMedia']===true,automatic:t['automatic']===true,messageLimit:Number(t['messageLimit'])},true).then(r=>{
+   // Same rule as the Worker: a task from a paid plan cannot restart after that plan has lapsed.
+   const stop=isOwnerId(Number(t['ownerTelegramId']),process.env['OWNER_TELEGRAM_ID'])?'':subscriptionStop(r.user,t['planCode'],Date.now());if(stop)throw new HttpError(409,stop);});
   const unknown=await db.collection('forwarding_queue').countDocuments({taskId:id,status:{$in:['unknown','sending']}});
   if(unknown) throw new HttpError(409,'A provider result is uncertain or still in flight; inspect it before restarting');
   if(t['nextAttemptAt'] && new Date(t['nextAttemptAt']).getTime()>Date.now() && action!=='start') throw new HttpError(409,'Scheduled delay or Telegram FloodWait has not elapsed');

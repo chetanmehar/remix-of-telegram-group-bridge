@@ -3,11 +3,14 @@ import { safeAutoNotify } from './notification-core.mjs';
 import { randomUUID } from 'node:crypto';
 import { permittedChat, permittedAccountDialog } from './group-access.mjs';
 import { taskAccount, sourceMessages, sendAccountMessage } from './account-forwarding.mjs';
-import { failAccount } from './account-runtime.mjs';
-import { recoveryState, providerFailure, nextSendTime } from './forwarding-core.mjs';
+import { failAccount, authorizedAccount } from './account-runtime.mjs';
+import { recoveryState, providerFailure, nextSendTime, subscriptionStop } from './forwarding-core.mjs';
 import { requireWorkerAuthorization } from './authorization.mjs';
 const defaultSettings = { enabled: false, speed: 0.2, delay: 5, maxDelay: 86400, messageLimit: 100, groupLimit: 1000, batchSize: 10, concurrency: 2, allowChannels: false, media: true, autoForward: false, autoRetry: true, maxRetries: 3, stopOnError: true };
 const permission = message => Object.assign(new Error(message), { permissionError: true });
+// A task-level block (plan, authorization, Owner switch, account access) stops the whole task and keeps its unsent destinations queued for Resume.
+const block = message => Object.assign(permission(message), { taskBlock: true });
+const asBlock = error => { throw Object.assign(error, { taskBlock: true }); };
 export function forwardingEngine(db, { workerId, tg, minimumInterval = 3000, stopping = () => false, clock = () => Date.now(), adapters = {} }) {
  const tasks=db.collection('forwarding_tasks'),queue=db.collection('forwarding_queue'),logs=db.collection('forwarding_logs');
  const openAccount=adapters.taskAccount??taskAccount,send=adapters.sendAccountMessage??sendAccountMessage,readSource=adapters.sourceMessages??sourceMessages,checkChat=adapters.permittedChat??permittedChat;
@@ -26,14 +29,16 @@ export function forwardingEngine(db, { workerId, tg, minimumInterval = 3000, sto
  async function claimTask(){if(stopping())return null;return tasks.findOneAndUpdate({schemaVersion:2,status:{$in:['queued','scheduled','running']},deletedAt:{$exists:false},$and:[{$or:[{lockedUntil:{$exists:false}},{lockedUntil:{$lte:now()}}]},{$or:[{nextAttemptAt:{$exists:false}},{nextAttemptAt:{$lte:now()}}]}]},{$set:{status:'running',lockedBy:workerId,lockedUntil:new Date(clock()+60000),updatedAt:now()}},{returnDocument:'after'});}
  async function active(task){return !stopping()&&await tasks.findOne({_id:task._id,status:'running',lockedBy:workerId,lockedUntil:{$gt:now()}});}
  async function validate(task,g){
-  if(!g.enabled)throw permission('Forwarding is disabled by the Owner');
-  if(task.delaySec<g.delay||task.delaySec>g.maxDelay||task.messageLimit>g.messageLimit||task.targetChatIds.length>g.groupLimit)throw permission('Owner forwarding limits changed');
-  if(task.includeMedia&&!g.media||task.automatic&&!g.autoForward)throw permission('Media or automatic forwarding is disabled');
-  if(task.accountIds?.length!==1)throw permission('Select one authorized Telegram account');
-  const user=await requireWorkerAuthorization(db,task.ownerTelegramId);
-  const expired=user.subscription_expires_at&&new Date(user.subscription_expires_at).getTime()<=clock();
-  const plan=await db.collection('plans').findOne({code:expired?'free':user.subscription_id,active:true});
-  if(!plan||task.targetChatIds.length>Number(user.forwarding_limits?.groups??plan.limits?.groups??0)||task.automatic&&!plan.features?.includes('Scheduler / Auto Forward'))throw permission('User plan or forwarding permission changed');
+  if(!g.enabled)throw block('Forwarding is disabled by the Owner');
+  if(task.delaySec<g.delay||task.delaySec>g.maxDelay||task.messageLimit>g.messageLimit||task.targetChatIds.length>g.groupLimit)throw block('Owner forwarding limits changed');
+  if(task.includeMedia&&!g.media||task.automatic&&!g.autoForward)throw block('Media or automatic forwarding is disabled');
+  if(task.accountIds?.length!==1)throw block('Select one authorized Telegram account');
+  const user=await requireWorkerAuthorization(db,task.ownerTelegramId).catch(asBlock);
+  // The Owner is never gated by a plan; everyone else stops the moment the paid plan lapses, even with the Mini App closed.
+  const stop=String(task.ownerTelegramId)===String(globalThis.process?.env?.OWNER_TELEGRAM_ID??'')?'':subscriptionStop(user,task.planCode,clock());
+  if(stop)throw block(stop);
+  const plan=await db.collection('plans').findOne({code:user.subscription_id,active:true});
+  if(!plan||task.targetChatIds.length>Number(user.forwarding_limits?.groups??plan.limits?.groups??0)||task.automatic&&!plan.features?.includes('Scheduler / Auto Forward'))throw block('User plan or forwarding permission changed');
  }
  async function prepare(task,context){
   if(task.prepared)return;
@@ -74,13 +79,15 @@ export function forwardingEngine(db, { workerId, tg, minimumInterval = 3000, sto
    if(!task.targetChatIds.includes(job.targetChatId)||job.accountId!==context.id)throw permission('Queue destination or account does not match saved task');
    if(!target||!source)throw permission('Source or target permissions are no longer authorized');
    const freshAccount=await db.collection('telegram_accounts').findOne({_id:context.account._id});
+   // Owner or user switched the account off, unassigned it, or its session ended: stop the task, never fail the destination.
+   if(!authorizedAccount(freshAccount&&{...freshAccount,last_checked_at:now()},task.ownerTelegramId,clock()))throw block('The Telegram account was disabled, disconnected or unassigned; forwarding stopped');
    const next=nextSendTime({now:clock(),taskDelay:task.delaySec,minDelay:g.delay,speed:g.speed,accountInterval:Math.max(minimumInterval,Number(freshAccount?.min_interval_ms??0)),groupDelay:Number(target.delay_sec??0),lastAttemptAt:new Date(freshAccount?.last_attempt_at??0).getTime(),floodUntil:new Date(freshAccount?.next_available_at??0).getTime()});
    if(next>clock()){await queue.updateOne({_id:job._id,leaseOwner:leaseToken},{$set:{status:'queued',nextAttemptAt:new Date(next)},$inc:{attempts:-1},$unset:{leaseOwner:'',leaseUntil:''}});await tasks.updateOne({_id:task._id,lockedBy:workerId,status:'running'},{$set:{nextAttemptAt:new Date(next)}});return;}
    const result=await send(db,context,task,job.targetChatId,job.sourceMessageId,{beforeSubmit:async()=>{
     if(!await active(task))throw Object.assign(permission('Task paused, stopped or worker is shutting down'),{interrupted:true});
     const current=await settings();await validate(task,current);
-    const held=await db.collection('telegram_accounts').findOne({_id:context.account._id,lease_owner:context.lease,lease_until:{$gt:now()},enabled:true,forwarding_enabled:true});if(!held)throw permission('Account lease or access changed');
-    await requireWorkerAuthorization(db,task.ownerTelegramId);
+    const held=await db.collection('telegram_accounts').findOne({_id:context.account._id,lease_owner:context.lease,lease_until:{$gt:now()},enabled:true,forwarding_enabled:true});if(!held)throw block('Account lease or access changed');
+    await requireWorkerAuthorization(db,task.ownerTelegramId).catch(asBlock);
     const marked=await queue.updateOne({_id:job._id,status:'claimed',leaseOwner:leaseToken,leaseUntil:{$gt:now()}},{$set:{status:'sending',submittedAt:now(),updatedAt:now()}});if(!marked.matchedCount)throw Object.assign(permission('Queue lease lost'),{interrupted:true});submitted=true;
     await db.collection('telegram_accounts').updateOne({_id:context.account._id,lease_owner:context.lease},{$set:{last_attempt_at:now()}});
    }});
@@ -93,6 +100,14 @@ export function forwardingEngine(db, { workerId, tg, minimumInterval = 3000, sto
   }catch(error){
    if(acknowledgementSaved){await tasks.updateOne({_id:task._id,lockedBy:workerId,status:'running'},{$set:{status:'queued',lastError:'Acknowledgement recorded; finalization will resume',nextAttemptAt:new Date(clock()+5000)}}).catch(()=>{});return;}
    if(error.interrupted&&!submitted&&job){const current=await tasks.findOne({_id:task._id});await queue.updateOne({_id:job._id,leaseOwner:leaseToken,status:'claimed'},{$set:{status:['stopped','cancelled'].includes(current?.status)?'cancelled':'queued',updatedAt:now()},$inc:{attempts:-1},$unset:{leaseOwner:'',leaseUntil:''}});return;}
+   if((error.taskBlock||error.limitUntil)&&!submitted){
+    // Nothing reached Telegram: the destination goes back to pending, and the task either stops (block) or waits out the limit.
+    const until=error.limitUntil?new Date(error.limitUntil):null,message=String(error.message??'Forwarding stopped').slice(0,300);
+    if(job)await queue.updateOne({_id:job._id,leaseOwner:leaseToken,status:'claimed'},{$set:{status:'queued',updatedAt:now(),...(until?{nextAttemptAt:until}:{})},$inc:{attempts:-1},$unset:{leaseOwner:'',leaseUntil:''}});
+    await tasks.updateOne({_id:task._id,lockedBy:workerId,status:'running'},{$set:until?{status:'queued',nextAttemptAt:until,lastError:message,updatedAt:now()}:{status:'paused',lastError:message,stoppedBy:'system',updatedAt:now()}});
+    await log(task,message,{level:'error',...(job?{targetChatId:job.targetChatId}:{}),...(context?{accountId:context.id}:{})});
+    return;
+   }
    const g=await settings().catch(()=>defaultSettings);
    if(error.accountBusy){await tasks.updateOne({_id:task._id,lockedBy:workerId,status:'running'},{$set:{status:'queued',nextAttemptAt:new Date(clock()+5000)}});return;}
    const outcome=providerFailure(error,submitted,job?.attempts??((task.prepareAttempts??0)+1),g);
