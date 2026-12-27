@@ -4,12 +4,12 @@ import { ObjectId, type Db } from 'mongodb';
 import { requestMessagePreview, getMessagePreview } from './message-import.server';
 // Isolated driver contract; no live MongoDB or Telegram.
 const accountId = 'c'.repeat(24), dialogId = 'd'.repeat(24);
-function database(auth = 'approved', accountOwner = 5) {
+function database(auth = 'approved', accountOwner = 5, identity = 5) {
   const data: Record<string, Record<string, unknown>[]> = {
     users: [{ _id: new ObjectId(), telegram_id: 5, account_status: 'active' }, { _id: new ObjectId(), telegram_id: 6, account_status: 'active' }],
     user_authorizations: [{ user_id: 5, status: auth }, { user_id: 6, status: 'approved' }],
-    telegram_accounts: [{ _id: new ObjectId(accountId), user_id: accountOwner, assigned_user_id: null, account_status: 'active', connection_status: 'connected', enabled: true, forwarding_enabled: true }],
-    telegram_account_dialogs: [{ _id: new ObjectId(dialogId), account_id: accountId, telegram_chat_id: '-1001', title: 'Source', access_status: 'accessible' }],
+    telegram_accounts: [{ _id: new ObjectId(accountId), user_id: accountOwner, telegram_user_id: identity, assigned_user_id: null, account_status: 'active', connection_status: 'connected', enabled: true, forwarding_enabled: true }],
+    telegram_account_dialogs: [{ _id: new ObjectId(dialogId), account_id: accountId, telegram_chat_id: '-1001', title: 'Source', type: 'supergroup', user_id: 5, access_status: 'accessible' }],
     telegram_message_previews: [],
   };
   const db = { collection: (name: string) => { const col = data[name] ??= []; return {
@@ -26,12 +26,20 @@ describe('Telegram message import requests', () => {
   it('queues a request for the Worker and never returns messages itself', async () => { const { db, data } = database(); const r = await requestMessagePreview(db, { tgId: 5, isOwner: false }, input); expect(r.status).toBe('queued'); expect(data['telegram_message_previews']?.[0]?.['chat_id']).toBe('-1001'); });
   it('refuses an account that belongs to another user', async () => { await expect(requestMessagePreview(database('approved', 6).db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 }); });
   it('refuses users the Owner has not approved', async () => { await expect(requestMessagePreview(database('pending').db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 }); });
-  it('reads a private chat or bot conversation only for the user who connected the session', async () => {
+  it('reads a source chat only through the requester\'s own Telegram account', async () => {
+    await expect(requestMessagePreview(database('approved', 5, 77).db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403, message: 'Source chats can be read only through your own Telegram account' });
+    const assigned = database('approved', 6, 6); Object.assign(assigned.data['telegram_accounts']![0]!, { assigned_user_id: 5, authorized_user_ids: [5] }); assigned.data['telegram_account_dialogs']![0]!['user_id'] = 6;
+    await expect(requestMessagePreview(assigned.db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 });
+    assigned.data['users']!.push({ _id: new ObjectId(), telegram_id: 1000000001, account_status: 'active' });
+    await expect(requestMessagePreview(assigned.db, { tgId: 1000000001, isOwner: true }, input)).rejects.toMatchObject({ status: 403 });
+  });
+  it('reads a bot conversation only for the user who connected the session, and never a private chat', async () => {
     const own = database(); own.data['telegram_account_dialogs']![0]!['type'] = 'bot'; own.data['telegram_account_dialogs']![0]!['user_id'] = 5;
     expect((await requestMessagePreview(own.db, { tgId: 5, isOwner: false }, input)).status).toBe('queued');
-    const other = database(); other.data['telegram_account_dialogs']![0]!['type'] = 'private'; other.data['telegram_account_dialogs']![0]!['user_id'] = 6;
+    const other = database(); other.data['telegram_account_dialogs']![0]!['type'] = 'bot'; other.data['telegram_account_dialogs']![0]!['user_id'] = 6;
     await expect(requestMessagePreview(other.db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 });
   });
+  it('never reads a private chat', async () => { const d = database(); d.data['telegram_account_dialogs']![0]!['type'] = 'private'; await expect(requestMessagePreview(d.db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 }); });
   it('refuses a chat the account cannot read', async () => { await expect(requestMessagePreview(database().db, { tgId: 5, isOwner: false }, { accountId, sourceId: 'e'.repeat(24) })).rejects.toMatchObject({ status: 403 }); });
   it('shows a loaded list only to the user who requested it', async () => { const { db } = database(); const r = await requestMessagePreview(db, { tgId: 5, isOwner: false }, input); expect((await getMessagePreview(db, { tgId: 5, isOwner: false }, r.id)).status).toBe('queued'); await expect(getMessagePreview(db, { tgId: 6, isOwner: false }, r.id)).rejects.toMatchObject({ status: 404 }); });
 });

@@ -3,7 +3,7 @@ import type { DiscoveredDialog } from './backend/dialog-discovery';
 import { unifyGroups, senderFor, groupBlockReason, planSends, effectiveSelection, unifySources } from './forward-targets';
 
 // Test-only catalogue rows; these prove selection rules, not a live Telegram scan.
-const row = (id: string, chat: string, account: string, extra: Partial<DiscoveredDialog> = {}): DiscoveredDialog => ({ id, account_id: account, telegram_chat_id: chat, title: `Group ${chat}`, member_count: null, username: null, type: 'supergroup', access_status: 'accessible', send_permission: 'allowed', send_reason: 'Member with permission to send messages', membership: 'member', last_synced_at: null, ...extra });
+const row = (id: string, chat: string, account: string, extra: Partial<DiscoveredDialog> = {}): DiscoveredDialog => ({ id, account_id: account, telegram_chat_id: chat, title: `Group ${chat}`, member_count: null, username: null, type: 'supergroup', access_status: 'accessible', send_permission: 'allowed', send_reason: 'Member with permission to send messages', membership: 'member', source: false, last_synced_at: null, ...extra });
 
 describe('unified group list across accounts', () => {
   it('merges the same chat seen by two accounts into one row and keeps both accounts', () => {
@@ -15,8 +15,8 @@ describe('unified group list across accounts', () => {
     const groups = unifyGroups([row('c', '-1', 'A', { type: 'channel' }), row('d', '-2', 'A', { send_permission: 'denied' }), row('l', '-3', 'A', { access_status: 'inaccessible' }), row('g', '-4', 'A', { type: 'group' })]);
     expect(groups.map(g => g.chatId)).toEqual(['-4']);
   });
-  it('still offers channels as forwarding sources', () => {
-    expect(unifySources([row('c', '-1', 'A', { type: 'channel' })]).map(s => s.chatId)).toEqual(['-1']);
+  it('offers as sources only the chats the server marked as the viewer\'s own account', () => {
+    expect(unifySources([row('c', '-1', 'A', { type: 'channel', source: true }), row('o', '-2', 'B', { type: 'channel' }), row('g', '-3', 'B', { source: false })]).map(s => s.chatId)).toEqual(['-1']);
   });
 });
 

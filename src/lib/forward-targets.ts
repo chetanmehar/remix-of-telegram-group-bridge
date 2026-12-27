@@ -20,11 +20,11 @@ export function unifyGroups(items: DiscoveredDialog[], allowChannels = false): U
   return [...byChat.values()].sort((a, b) => a.title.localeCompare(b.title) || a.chatId.localeCompare(b.chatId));
 }
 
-/** Readable chats usable as a forwarding source: groups, channels and, for the session's own user, bots and private chats. */
+/** Chats usable as a forwarding source: only rows the server marked as belonging to the viewer's own Telegram account (groups, channels, bots). */
 export function unifySources(items: DiscoveredDialog[]) {
   const byChat = new Map<string, { chatId: string; title: string; type: string; accountIds: string[] }>();
   for (const d of items) {
-    if (d.access_status !== 'accessible') continue;
+    if (d.access_status !== 'accessible' || d.source !== true) continue;
     const s = byChat.get(d.telegram_chat_id) ?? { chatId: d.telegram_chat_id, title: d.title, type: d.type, accountIds: [] };
     if (!s.accountIds.includes(d.account_id)) s.accountIds.push(d.account_id);
     byChat.set(d.telegram_chat_id, s);

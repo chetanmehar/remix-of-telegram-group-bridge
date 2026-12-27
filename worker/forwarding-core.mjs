@@ -32,6 +32,10 @@ export function subscriptionStop(user, planCode, now) {
  return lapsed || downgraded ? 'Subscription expired; forwarding stopped. Renew the plan, then press Resume' : '';
 }
 // Daily counters use the UTC date, so a reached daily limit clears at the next UTC midnight.
+// Source chats come only from a person's own Telegram account: the session must be that person's Telegram identity and connected by them.
+// Assigned accounts and other connected profiles are never a message source. Private chats are not offered as sources.
+export const SOURCE_TYPES = ['group', 'supergroup', 'channel', 'bot'];
+export function ownSourceAccount(account, userId) { const id = Number(userId); return Boolean(account) && Number.isFinite(id) && id > 0 && Number(account.user_id) === id && Number(account.telegram_user_id) === id; }
 export function nextUtcDay(now) { const d = new Date(now); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1); }
 export function acknowledgementIds(result, randomId) {
  if (result?.className === 'UpdateShortSentMessage' && Number.isInteger(result.id) && result.id > 0) return [result.id];

@@ -21,7 +21,7 @@ test('discovered dialogs require the record owner and a Telegram-verified send r
   assert.ok(await permittedAccountDialog(db,123,'-100111',accountId), 'the exact Owner assignment may use the original session catalogue');
   rows.telegram_account_dialogs[0].send_permission='unverified';
   assert.equal(await permittedAccountDialog(db,123,'-100111',accountId),null);
-  assert.ok(await permittedAccountDialog(db,123,'-100111',accountId,true), 'reading a source does not need send rights');
+  assert.equal(await permittedAccountDialog(db,123,'-100111',accountId,true),null,'an assigned account is never a message source');
   rows.telegram_account_dialogs[0].send_permission='allowed'; rows.telegram_account_dialogs[0].type='channel';
   assert.equal(await permittedAccountDialog(db,123,'-100111',accountId),null);
 });
@@ -42,7 +42,24 @@ test("a Bot-verified channel is never a forwarding destination and keeps its sta
   assert.equal(updates.length, 0);
 });
 
-test('private chats and bots are sources only, and only for the user who connected the session', async () => {
+test('source chats are read only through the task owner\'s own Telegram account', async () => {
+  const { ObjectId } = await import('mongodb'); const { Query } = await import('mingo');
+  const { permittedAccountDialog } = await import('./group-access.mjs'); const accountId = 'a'.repeat(24);
+  const account = { _id: new ObjectId(accountId), user_id: 123, telegram_user_id: 123, connection_status: 'connected', enabled: true, forwarding_enabled: true };
+  const dialog = { account_id: accountId, user_id: 123, telegram_chat_id: '-100111', type: 'supergroup', access_status: 'accessible', send_permission: 'unverified' };
+  const rows = { users: [{ telegram_id: 123, account_status: 'active' }, { telegram_id: 456, account_status: 'active' }], user_authorizations: [{ user_id: 123, status: 'approved' }, { user_id: 456, status: 'approved' }], telegram_accounts: [account], telegram_account_dialogs: [dialog] };
+  const db = { collection: name => ({ findOne: async filter => rows[name]?.find(row => new Query(filter).test(row)) ?? null }) };
+  assert.ok(await permittedAccountDialog(db, 123, '-100111', accountId, true), 'own account: reading a source does not need send rights');
+  for (const type of ['group', 'channel', 'bot']) { dialog.type = type; assert.ok(await permittedAccountDialog(db, 123, '-100111', accountId, true), type); }
+  dialog.type = 'private'; assert.equal(await permittedAccountDialog(db, 123, '-100111', accountId, true), null, 'private chats are not sources');
+  dialog.type = 'channel'; account.telegram_user_id = 999;
+  assert.equal(await permittedAccountDialog(db, 123, '-100111', accountId, true), null, 'another profile connected by the same person is not a source');
+  account.telegram_user_id = 123; account.assigned_user_id = 456; account.authorized_user_ids = [456];
+  assert.equal(await permittedAccountDialog(db, 456, '-100111', accountId, true), null, 'the assigned user never reads the account owner\'s chats');
+  assert.equal(await permittedAccountDialog(db, 123, '-100111', accountId, true), null, 'an account handed to someone else is closed to its owner');
+});
+
+test('bot conversations are sources only, and only for the user who connected the session', async () => {
   const { ObjectId } = await import('mongodb'); const { Query } = await import('mingo');
   const { permittedAccountDialog } = await import('./group-access.mjs'); const accountId = 'a'.repeat(24);
   const rows = { users: [{ telegram_id: 123, account_status: 'active' }], user_authorizations: [{ user_id: 123, status: 'approved' }], forwarding_settings: [{ key: 'global', values: { allowChannels: true } }],
@@ -52,5 +69,5 @@ test('private chats and bots are sources only, and only for the user who connect
   assert.ok(await permittedAccountDialog(db, 123, '777', accountId, true));
   assert.equal(await permittedAccountDialog(db, 123, '777', accountId), null, 'never a destination, even if a row claimed send permission');
   rows.telegram_account_dialogs[0].user_id = 456;
-  assert.equal(await permittedAccountDialog(db, 123, '777', accountId, true), null, 'another session owner\'s private chats stay closed');
+  assert.equal(await permittedAccountDialog(db, 123, '777', accountId, true), null, 'another session owner\'s bot chats stay closed');
 });

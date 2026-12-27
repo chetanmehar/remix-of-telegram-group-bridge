@@ -3,7 +3,7 @@ import type { DiscoveredDialog } from './backend/dialog-discovery';
 import { fetchOwnDiscovery } from './discovery-client';
 import { apiFetch } from './api-client';
 vi.mock('./api-client', () => ({ apiFetch: vi.fn() }));
-const row = (id: string, accountId: string, access = 'accessible'): DiscoveredDialog => ({ id, account_id: accountId, telegram_chat_id: id, title: 'Test-only dialog', member_count: null, username: null, type: 'supergroup', access_status: access, send_permission: 'allowed', send_reason: '', membership: 'member', last_synced_at: null });
+const row = (id: string, accountId: string, access = 'accessible'): DiscoveredDialog => ({ id, account_id: accountId, telegram_chat_id: id, title: 'Test-only dialog', member_count: null, username: null, type: 'supergroup', access_status: access, send_permission: 'allowed', send_reason: '', membership: 'member', source: false, last_synced_at: null });
 describe('account-specific discovery browser rules (test-only records)', () => {
   it('loads every catalogue page before offering the full destination list', async () => {
     vi.mocked(apiFetch).mockReset();

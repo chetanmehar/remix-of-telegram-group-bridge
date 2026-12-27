@@ -60,11 +60,18 @@ describe('discovered forwarding destination contracts, not live Telegram',()=>{
   await expect(createForwardTask(database({dialogs:discoveredRows(123,'e'.repeat(24))}).db,actor,draft)).rejects.toMatchObject({status:403});
  });
  it('accepts original-owner dialog rows for an account assigned to the task user',async()=>{
-  const result=await createForwardTask(database({accountOwner:456,assignedTo:123,dialogs:discoveredRows(456)}).db,actor,draft);
+  const result=await createForwardTask(database({accountOwner:456,assignedTo:123,dialogs:discoveredRows(456)}).db,actor,{...draft,sourceId:''});
   expect(result.targetIds).toEqual([target]);
  });
+ it('refuses a source chat from an assigned account or another connected profile',async()=>{
+  const refused={status:403,message:'Source chat is not available: source chats come only from your own Telegram account'};
+  await expect(createForwardTask(database({accountOwner:456,assignedTo:123,dialogs:discoveredRows(456)}).db,actor,draft)).rejects.toMatchObject(refused);
+  await expect(createForwardTask(database({dialogs:discoveredRows(),identity:456}).db,actor,draft)).rejects.toMatchObject(refused);
+  const bot=discoveredRows();if(bot[0])bot[0]['type']='private';
+  await expect(createForwardTask(database({dialogs:bot}).db,actor,draft)).rejects.toMatchObject(refused);
+ });
  it('accepts a second Telegram account connected by the same user',async()=>{
-  expect((await createForwardTask(database({dialogs:discoveredRows(),identity:456}).db,actor,draft)).targetIds).toEqual([target]);
+  expect((await createForwardTask(database({dialogs:discoveredRows(),identity:456}).db,actor,{...draft,sourceId:''})).targetIds).toEqual([target]);
  });
  it('rejects a target whose Telegram send permission is not verified',async()=>{
   const rows=discoveredRows();const destination=rows[1];if(destination)destination['send_permission']='unverified';

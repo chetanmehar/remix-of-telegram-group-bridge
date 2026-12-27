@@ -80,3 +80,8 @@ Steps 1–17 remain intact. No Step 19 work.
 - [x] Bots and private chats as sources (own session only), picker for any source chat with older pages and button labels, per-delivery button report, per-account source rule; report: MESSAGE-PICKER-REPORT.md.
 - [ ] Live test with a real account, bot chat and test group on Koyeb: blocked (no access from here).
 
+
+## Own-account source chats (27 Dec)
+- [x] Source Chat lists only the viewer's own Telegram account in three sections (Groups and Supergroups, Channels, Bots); server, message preview, task creation and Worker refuse any other account; destinations unchanged.
+- [ ] Awaiting answers: which account counts as the Owner's own, and whether normal users keep source chats.
+- [ ] Live check with the real Owner account on Koyeb: blocked (no access from here).

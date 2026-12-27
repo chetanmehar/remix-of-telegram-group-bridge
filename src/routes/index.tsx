@@ -87,10 +87,10 @@ function Index() {
   const sources = unifySources(dialogs);
   const [sourceChat, setSourceChat] = useState('');
   const groups = allGroups.filter(g => g.chatId !== sourceChat);
-  // The first chosen account that can read the source chat loads its messages.
-  const sourcePick = sourceChat ? order.map(id => dialogs.find(d => d.telegram_chat_id === sourceChat && d.account_id === id && d.access_status === 'accessible')).find(Boolean) : undefined;
+  // Only the viewer's own Telegram account reads a source chat, and it must be chosen for forwarding.
+  const sourcePick = sourceChat ? order.map(id => dialogs.find(d => d.source && d.telegram_chat_id === sourceChat && d.account_id === id && d.access_status === 'accessible')).find(Boolean) : undefined;
   // Original messages are forwarded whenever a source chat is chosen and either a media type is active or messages were picked.
-  const sourceSection = (t: string) => t === 'channel' ? 'Channels' : t === 'bot' ? 'Bots' : t === 'private' ? 'Private chats' : 'Groups';
+  const sourceSection = (t: string) => t === 'channel' ? 'Channels' : t === 'bot' ? 'Bots' : 'Groups and Supergroups';
   const pickedIds = draft.messageIds.trim() ? draft.messageIds.split(/[\s,]+/).map(Number).filter(n => Number.isInteger(n) && n > 0) : [];
   const original = Boolean(sourceChat) && (type !== 'Text' || pickedIds.length > 0);
   const [search, setSearch] = useState('');
@@ -152,8 +152,8 @@ function Index() {
       const lines: string[] = []; let failures = unassigned.length;
       if (unassigned.length) lines.push(`${unassigned.length} group(s) skipped: no selected account can send there`);
       for (const [accountId, targetIds] of perAccount) {
-        const sourceId = sourceChat ? dialogs.find(d => d.telegram_chat_id === sourceChat && d.account_id === accountId && d.access_status === 'accessible')?.id ?? '' : '';
-        if (sourceChat && !sourceId) { failures++; lines.push(`${label(accountId)}: this account cannot read the source chat, and Telegram lets an account forward only messages it can see`); continue; }
+        const sourceId = sourceChat ? dialogs.find(d => d.source && d.telegram_chat_id === sourceChat && d.account_id === accountId && d.access_status === 'accessible')?.id ?? '' : '';
+        if (sourceChat && !sourceId) { failures++; lines.push(`${label(accountId)}: only your own Telegram account can forward messages from the Source Chat`); continue; }
         try {
           const task = await forwardApi.create({ ...draft, accountId, sourceId, idempotencyKey: `${draft.idempotencyKey}_${accountId}`, name: !original ? msg.trim().slice(0,80) || 'Text forwarding' : 'Source message forwarding', targetIds, messageType: !original ? 'Custom message' : 'Recent messages', message: !original ? msg : '', media: original, messageLimit: !original ? draft.messageLimit : Math.min(forwardApi.settings.messageLimit, Math.max(pickedIds.length, draft.messageLimit)), delay: forwardApi.settings.delay, repeat: type === 'Text' && !sourceChat && repeat, repeatEverySec: Math.max(repeatEvery, forwardApi.settings.delay) }, true);
           lines.push(`${label(accountId)}: ${task.name} queued for ${targetIds.length} group(s)`);
@@ -246,7 +246,7 @@ function Index() {
         </div>
 
         <section className="space-y-3 border-y border-primary py-3">
-          <label className="block text-xs">Source Chat<select aria-label="Forwarding source group" className="mt-1 w-full rounded-md border border-border bg-input p-2 text-sm" value={sourceChat} onChange={e => { setSourceChat(e.target.value); setDraft(d => ({ ...d, messageIds: '' })); }}><option value="">{type === 'Text' ? 'None — send my message to all selected groups' : 'Select source'}</option>{(['Groups', 'Channels', 'Bots', 'Private chats'] as const).map(section => { const rows = sources.filter(g => sourceSection(g.type) === section); return rows.length ? <optgroup key={section} label={`${section} (${rows.length})`}>{rows.map(g => <option key={g.chatId} value={g.chatId}>{g.title} · {g.accountIds.map(label).join(', ')}</option>)}</optgroup> : null; })}</select></label>
+          <label className="block text-xs">Source Chat<select aria-label="Forwarding source group" className="mt-1 w-full rounded-md border border-border bg-input p-2 text-sm" value={sourceChat} onChange={e => { setSourceChat(e.target.value); setDraft(d => ({ ...d, messageIds: '' })); }}><option value="">{type === 'Text' ? 'None — send my message to all selected groups' : 'Select source'}</option>{(['Groups and Supergroups', 'Channels', 'Bots'] as const).map(section => { const rows = sources.filter(g => sourceSection(g.type) === section); return rows.length ? <optgroup key={section} label={`${section} (${rows.length})`}>{rows.map(g => <option key={g.chatId} value={g.chatId}>{g.title}</option>)}</optgroup> : null; })}</select>{sources.length === 0 && accountRows.length > 0 && <span className="mt-1 block text-muted-foreground">Source chats come only from your own Telegram account. Connect and scan it in Accounts to choose messages.</span>}</label>
           <div className="space-y-2 text-xs">
             <p>Authorized Accounts ({order.length} of {accountRows.length} used for forwarding)</p>
             {accountApi.query.error && <p role="alert" className="break-words text-destructive">{accountApi.query.error.message}</p>}
@@ -276,7 +276,7 @@ function Index() {
             <p className="text-xs font-semibold">Messages to Forward</p>
             <MessagePicker accountId={sourcePick.account_id} sourceId={sourcePick.id} selected={pickedIds} onChange={ids => setDraft(d => ({ ...d, messageIds: ids.join(', ') }))} max={forwardApi.settings.messageLimit} {...(type === 'Text' ? { emptyNote: 'No message chosen: your typed message is sent. Choose messages here to forward the originals instead.' } : {})} />
             <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={draft.asCopy} onChange={e => setDraft(d => ({ ...d, asCopy: e.target.checked }))} className="mt-0.5" /><span>Send as a copy without the original sender name<span className="block text-xs text-muted-foreground">Off: Telegram's own forward keeps the sender name, formatting, captions and media. Protected messages can be neither forwarded nor copied.</span></span></label>
-          </div> : <p className="text-xs text-destructive">None of the selected accounts can read this source chat.</p>)}
+          </div> : <p className="text-xs text-destructive">Select your own Telegram account under Use for Forwarding to read this source chat.</p>)}
         </section>
         <section className="glass overflow-hidden rounded-2xl">
           <Link to="/groups" className="flex items-center justify-between border-b border-border p-3 font-semibold">Select Groups ({groups.length}) <span className="text-xs text-primary">Manage →</span></Link>

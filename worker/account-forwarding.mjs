@@ -35,7 +35,7 @@ export async function peer(client, db, task, chatId, source) {
   if (utils.getPeerId(entity).toString() !== chatId || (source && entity.noforwards)) throw new Error('Telegram chat identity or protected-content access denied');
   if (entity.className === 'User') {
     // A private chat or bot conversation is only ever read as a source, through the session that owns the conversation.
-    if (!source || !dialog || !['private', 'bot'].includes(dialog.type)) throw new Error('Private chats and bots can only be message sources');
+    if (!source || !dialog || dialog.type !== 'bot') throw new Error('Only bot conversations of your own Telegram account can be message sources');
   } else if (entity.className === 'Channel') {
     const { participant } = await client.getParticipant(entity, 'me');
     if (dialog && (entity.left || participant.className === 'ChannelParticipantLeft' || participant.className === 'ChannelParticipantBanned' && (participant.left || participant.bannedRights?.viewMessages || !source && participant.bannedRights?.sendMessages))) throw new Error('Connected account cannot access or send to this chat');

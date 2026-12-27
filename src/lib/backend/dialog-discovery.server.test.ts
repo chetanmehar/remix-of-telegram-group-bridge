@@ -27,11 +27,23 @@ describe('account discovery security and queue contracts (not live MongoDB/Teleg
     expect(calls.find(c => c.name === 'telegram_accounts' && c.op === 'find')?.args[0]).toMatchObject({ $or: [{ user_id: 321, assigned_user_id: { $in: [null, 321] } }, { assigned_user_id: 321, authorized_user_ids: 321 }] });
     expect(calls.find(c => c.name === 'telegram_account_dialogs' && c.op === 'find')?.args[0]).toEqual({ account_id: { $in: [id] }, type: { $nin: ['private', 'bot'] }, access_status: 'accessible' });
   });
-  it('private chats and bots are listed only as sources, and only for the user who connected the session', async () => {
-    const rows = [{ _id: new ObjectId(), account_id: id, user_id: 321, telegram_chat_id: '55', title: 'Own bot', type: 'bot', access_status: 'accessible' }, { _id: new ObjectId(), account_id: id, user_id: 999, telegram_chat_id: '56', title: 'Other owner chat', type: 'private', access_status: 'accessible' }, { _id: new ObjectId(), account_id: id, user_id: 999, telegram_chat_id: '-1007', title: 'Channel', type: 'channel', access_status: 'accessible' }];
-    expect((await listDiscovery(database(undefined, null, rows).db, actor, {})).items.map(i => i.title)).toEqual(['Channel']);
-    expect((await listDiscovery(database(undefined, null, rows).db, actor, { sources: '1' })).items.map(i => i.title).sort()).toEqual(['Channel', 'Own bot']);
-    expect((await listDiscovery(database(undefined, null, rows).db, { tgId: 321, isOwner: true }, { sources: '1' }, true)).items.map(i => i.title)).toEqual(['Channel']);
+  it('marks source chats only on the viewer\'s own Telegram account and never lists private chats', async () => {
+    const d = (title: string, type: string, user = 321) => ({ _id: new ObjectId(), account_id: id, user_id: user, telegram_chat_id: title, title, type, access_status: 'accessible' });
+    const rows = [d('Own bot', 'bot'), d('Own private', 'private'), d('Own channel', 'channel'), d('Own group', 'supergroup')];
+    const sources = async (account?: Record<string, unknown>, who = actor, admin = false, query: unknown = { sources: '1' }) => (await listDiscovery(database(account, null, rows).db, who, query, admin)).items.filter(i => i.source).map(i => i.title).sort();
+    const own = { _id: id, user_id: 321, telegram_user_id: 321, label: 'Own', connection_status: 'connected', account_status: 'active', enabled: true };
+    expect(await sources(own)).toEqual(['Own bot', 'Own channel', 'Own group']);
+    expect((await listDiscovery(database(own, null, rows).db, actor, { sources: '1' })).items.map(i => i.title)).not.toContain('Own private');
+    // Without the source flag (group managers) nothing is a source and bots stay hidden.
+    expect((await listDiscovery(database(own, null, rows).db, actor, {})).items.map(i => [i.title, i.source])).toEqual([['Own channel', false], ['Own group', false]]);
+    // Another profile connected by the same person, and an account assigned by someone else: destinations stay listed, no source chats.
+    expect(await sources({ ...own, telegram_user_id: 999 })).toEqual([]);
+    const assigned = { ...own, user_id: 999, telegram_user_id: 999, assigned_user_id: 321, authorized_user_ids: [321] };
+    rows.forEach(r => { r.user_id = 999; });
+    expect(await sources(assigned)).toEqual([]);
+    expect((await listDiscovery(database(assigned, null, rows).db, actor, { sources: '1' })).items.map(i => i.title)).toEqual(['Own channel', 'Own group']);
+    // The Owner's admin view never exposes anyone's source chats.
+    expect(await sources(assigned, { tgId: 1000000001, isOwner: true }, true)).toEqual([]);
   });
   it('rejects another account selection before reading its catalogue', async () => {
     const { db, calls } = database(); await expect(listDiscovery(db, actor, { account_id: 'b'.repeat(24) })).rejects.toMatchObject({ status: 404 });
