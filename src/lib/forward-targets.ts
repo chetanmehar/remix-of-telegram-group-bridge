@@ -1,6 +1,6 @@
 // Browser-safe rules for the Mini App's unified group list and account-to-group matching.
 // The server and Worker re-check every permission; these rules only decide what the user may pick.
-import type { DiscoveredDialog } from './backend/dialog-discovery';
+import type { DiscoveredDialog, DiscoveryStatus } from './backend/dialog-discovery';
 
 export type GroupAccountLink = { accountId: string; dialogId: string; permission: DiscoveredDialog['send_permission']; reason: string; membership: string };
 export type UnifiedGroup = { chatId: string; title: string; type: string; members: number | null; links: GroupAccountLink[] };
@@ -20,20 +20,26 @@ export function unifyGroups(items: DiscoveredDialog[], allowChannels = false): U
   return [...byChat.values()].sort((a, b) => a.title.localeCompare(b.title) || a.chatId.localeCompare(b.chatId));
 }
 
-export type SourceChat = { chatId: string; title: string; type: string; members: number | null; username: string | null; accountIds: string[] };
+/** One source chat as seen by one account: `id` is that account's own row, so history and forwarding always use exactly this account. */
+export type SourceChat = { id: string; chatId: string; accountId: string; title: string; type: string; members: number | null; username: string | null };
 export const SOURCE_KINDS = ['Groups', 'Channels', 'Bots'] as const;
 export type SourceKind = typeof SOURCE_KINDS[number];
 export const sourceKind = (type: string): SourceKind => type === 'channel' ? 'Channels' : type === 'bot' ? 'Bots' : 'Groups';
-/** Chats usable as a forwarding source: only rows the server marked as belonging to the viewer's own Telegram account (groups, channels, bots). */
-export function unifySources(items: DiscoveredDialog[]) {
-  const byChat = new Map<string, SourceChat>();
+/** Chats usable as a forwarding source: only rows the server marked as belonging to an account the viewer connected themselves, kept apart per account. */
+export function unifySources(items: DiscoveredDialog[]): SourceChat[] {
+  const seen = new Set<string>();
+  const out: SourceChat[] = [];
   for (const d of items) {
-    if (d.access_status !== 'accessible' || d.source !== true) continue;
-    const s = byChat.get(d.telegram_chat_id) ?? { chatId: d.telegram_chat_id, title: d.title, type: d.type, members: d.member_count, username: d.username, accountIds: [] };
-    if (!s.accountIds.includes(d.account_id)) s.accountIds.push(d.account_id);
-    byChat.set(d.telegram_chat_id, s);
+    if (d.access_status !== 'accessible' || d.source !== true || seen.has(d.id)) continue;
+    seen.add(d.id);
+    out.push({ id: d.id, chatId: d.telegram_chat_id, accountId: d.account_id, title: d.title, type: d.type, members: d.member_count, username: d.username });
   }
-  return [...byChat.values()].sort((a, b) => a.title.localeCompare(b.title));
+  return out.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+}
+/** Accounts that may feed the source picker: only those the server marked as connected by the viewer. */
+export type SourceOwner = { id: string; name: string; phone: string; ready: boolean };
+export function sourceOwners(accounts: DiscoveryStatus[]): SourceOwner[] {
+  return accounts.filter(a => a.source !== undefined).map(a => ({ id: a.account_id, name: a.label, phone: a.phone_masked, ready: a.source === 'ready' }));
 }
 
 /** The account that will send to this group: the first chosen account with Telegram-verified send permission. */

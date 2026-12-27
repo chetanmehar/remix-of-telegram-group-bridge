@@ -24,20 +24,22 @@ function status(a: Document, s?: Document, counts: { sendable: number; unverifie
 export async function listDiscovery(db: Db, actor: Actor, input: unknown, admin = false) {
   await requireAuthorizedUser(db, actor);
   const q = discoveryQuery.parse(input);
-  const accounts = await db.collection('telegram_accounts').find({ ...scope(actor, admin), removed_at: { $exists: false } }, { projection: { _id: 1, label: 1, telegram_username: 1, connection_status: 1, account_status: 1, enabled: 1, owner_enabled: 1, forwarding_enabled: 1, owner_forwarding_enabled: 1, phone_masked: 1, discovery_requested_at: 1, forwarding_destination_ids: 1, user_id: 1, telegram_user_id: 1 } }).sort({ created_at: -1 }).toArray();
+  const accounts = await db.collection('telegram_accounts').find({ ...scope(actor, admin), removed_at: { $exists: false } }, { projection: { _id: 1, label: 1, telegram_username: 1, connection_status: 1, account_status: 1, enabled: 1, owner_enabled: 1, forwarding_enabled: 1, owner_forwarding_enabled: 1, phone_masked: 1, discovery_requested_at: 1, forwarding_destination_ids: 1, user_id: 1, telegram_user_id: 1, assigned_user_id: 1 } }).sort({ created_at: -1 }).toArray();
   if (q.account_id && !accounts.some(a => String(a['_id']) === q.account_id)) throw new HttpError(404, 'Account not found');
   const ids = accounts.map(a => String(a['_id']));
   // The account IDs above are the security boundary; dialog user_id remains the original session owner.
   const allowChannels = await channelsAllowed(db);
-  // Source chats come only from the viewer's own Telegram account (their identity, connected by them): never an assigned account, another connected profile, the group managers or the Owner view.
-  // For the Owner that identity is OWNER_TELEGRAM_ID (actor.tgId is verified against it on every request). There is no fallback to other accounts.
+  // Source chats come from every account the viewer connected themselves (account.user_id is the authenticated user), each kept apart per account.
+  // Accounts connected by another user (assigned ones), the group managers and the Owner admin view never yield source chats. There is no fallback to other accounts.
   const own = q.sources && !admin ? accounts.filter(a => ownSourceAccount(a, actor.tgId)) : [];
-  const usable = own.filter(a => a['connection_status'] === 'connected' && a['account_status'] === 'active' && a['enabled'] === true && a['owner_enabled'] !== false);
+  const usableAccount = (a: Document) => a['connection_status'] === 'connected' && a['account_status'] === 'active' && a['enabled'] === true && a['owner_enabled'] !== false;
+  const usable = own.filter(usableAccount);
   const ownIds = usable.map(a => String(a['_id']));
-  const ownLabel = String((usable[0] ?? own[0])?.['label'] ?? (usable[0] ?? own[0])?.['telegram_username'] ?? '');
-  const sourceAccount = !q.sources || admin ? null : usable.length ? { state: 'ready' as const, label: ownLabel, message: '' }
-    : own.length ? { state: 'unavailable' as const, label: ownLabel, message: `${actor.isOwner ? 'The Owner Telegram account' : 'Your own Telegram account'} (${ownLabel || 'unnamed'}) is not connected or authorized right now. Reconnect and enable it in Accounts; no other account is used for source chats.` }
-    : { state: 'missing' as const, label: '', message: `${actor.isOwner ? 'The Owner Telegram account is not connected' : 'Your own Telegram account is not connected'}. Connect the Telegram account you log in with in Accounts; chats of other, assigned or shared accounts are never shown here.` };
+  const ownAll = own.map(a => String(a['_id']));
+  const names = (list: Document[]) => list.map(a => String(a['label'] ?? a['telegram_username'] ?? 'Account')).join(', ');
+  const sourceAccount = !q.sources || admin ? null : usable.length ? { state: 'ready' as const, label: names(usable), message: '' }
+    : own.length ? { state: 'unavailable' as const, label: names(own), message: `None of the Telegram accounts you connected (${names(own)}) is connected and authorized right now. Reconnect and enable one in Accounts; accounts of other users are never used for source chats.` }
+    : { state: 'missing' as const, label: '', message: 'You have not connected a Telegram account yet. Connect one in Accounts; chats of accounts connected by other users are never shown here.' };
   const isSource = (d: Document) => ownIds.includes(String(d['account_id'])) && d['user_id'] === actor.tgId && SOURCE_TYPES.includes(String(d['type']));
   // Bot conversations are listed only as such a source; private chats are never listed.
   const personal = ownIds.length ? { $or: [{ type: { $nin: personalTypes } }, { type: 'bot', user_id: actor.tgId, account_id: { $in: ownIds } }] } : { type: { $nin: personalTypes } };
@@ -49,7 +51,7 @@ export async function listDiscovery(db: Db, actor: Actor, input: unknown, admin 
     ids.length ? db.collection('telegram_account_dialogs').aggregate([{ $match: { account_id: { $in: ids }, ...destinationFilter(allowChannels) } }, { $group: { _id: { a: '$account_id', p: '$send_permission' }, n: { $sum: 1 } } }]).toArray() : Promise.resolve([] as Document[]),
   ]);
   const countFor = (id: string) => ({ sendable: counts.filter(c => c['_id']?.a === id && c['_id']?.p === 'allowed').reduce((n, c) => n + Number(c['n']), 0), unverified: counts.filter(c => c['_id']?.a === id && c['_id']?.p !== 'allowed').reduce((n, c) => n + Number(c['n']), 0) });
-  return { accounts: accounts.map(a => status(a, syncs.find(s => s['_id'] === String(a['_id'])), countFor(String(a['_id'])))), items: items.map(d => ({ id: String(d['_id']), account_id: String(d['account_id']), telegram_chat_id: String(d['telegram_chat_id']), title: String(d['title']), member_count: typeof d['member_count'] === 'number' ? d['member_count'] : null, username: d['username'] == null ? null : String(d['username']), type: String(d['type']), access_status: String(d['access_status']), send_permission: d['send_permission'] === 'allowed' || d['send_permission'] === 'denied' ? d['send_permission'] as 'allowed' | 'denied' : 'unverified' as const, send_reason: String(d['send_reason'] ?? 'Rescan needed to verify send permission'), membership: String(d['membership'] ?? 'unknown'), source: isSource(d), last_synced_at: date(d['last_synced_at']) })), total, page: q.page, pages: Math.ceil(total / q.limit), ...(sourceAccount ? { source_account: sourceAccount } : {}) };
+  return { accounts: accounts.map(a => ({ ...status(a, syncs.find(s => s['_id'] === String(a['_id'])), countFor(String(a['_id']))), ...(ownAll.includes(String(a['_id'])) ? { source: usableAccount(a) ? 'ready' as const : 'unavailable' as const } : {}) })), items: items.map(d => ({ id: String(d['_id']), account_id: String(d['account_id']), telegram_chat_id: String(d['telegram_chat_id']), title: String(d['title']), member_count: typeof d['member_count'] === 'number' ? d['member_count'] : null, username: d['username'] == null ? null : String(d['username']), type: String(d['type']), access_status: String(d['access_status']), send_permission: d['send_permission'] === 'allowed' || d['send_permission'] === 'denied' ? d['send_permission'] as 'allowed' | 'denied' : 'unverified' as const, send_reason: String(d['send_reason'] ?? 'Rescan needed to verify send permission'), membership: String(d['membership'] ?? 'unknown'), source: isSource(d), last_synced_at: date(d['last_synced_at']) })), total, page: q.page, pages: Math.ceil(total / q.limit), ...(sourceAccount ? { source_account: sourceAccount } : {}) };
 }
 export async function requestDiscovery(db: Db, actor: Actor, input: unknown, admin = false) {
   await requireAuthorizedUser(db, actor);

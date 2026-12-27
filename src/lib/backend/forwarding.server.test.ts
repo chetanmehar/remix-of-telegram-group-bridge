@@ -63,12 +63,17 @@ describe('discovered forwarding destination contracts, not live Telegram',()=>{
   const result=await createForwardTask(database({accountOwner:456,assignedTo:123,dialogs:discoveredRows(456)}).db,actor,{...draft,sourceId:''});
   expect(result.targetIds).toEqual([target]);
  });
- it('refuses a source chat from an assigned account or another connected profile',async()=>{
-  const refused={status:403,message:'Source chat is not available: source chats come only from your own Telegram account'};
+ it('takes a source chat from any account the user connected, never from one connected by another user',async()=>{
+  const refused={status:403,message:'Source chat is not available: source chats come only from Telegram accounts you connected yourself'};
+  // A second Telegram identity connected by the same user is a valid source.
+  expect((await createForwardTask(database({dialogs:discoveredRows(),identity:456}).db,actor,draft)).sourceId).toBe(id);
+  // An account connected by another user and assigned here: destinations work, its chats are never a source.
   await expect(createForwardTask(database({accountOwner:456,assignedTo:123,dialogs:discoveredRows(456)}).db,actor,draft)).rejects.toMatchObject(refused);
-  await expect(createForwardTask(database({dialogs:discoveredRows(),identity:456}).db,actor,draft)).rejects.toMatchObject(refused);
-  const bot=discoveredRows();if(bot[0])bot[0]['type']='private';
-  await expect(createForwardTask(database({dialogs:bot}).db,actor,draft)).rejects.toMatchObject(refused);
+  // A dialog row scanned for another user is never a source, even under an own account ID.
+  const foreign=discoveredRows();if(foreign[0])foreign[0]['user_id']=456;
+  await expect(createForwardTask(database({dialogs:foreign}).db,actor,draft)).rejects.toMatchObject(refused);
+  const priv=discoveredRows();if(priv[0])priv[0]['type']='private';
+  await expect(createForwardTask(database({dialogs:priv}).db,actor,draft)).rejects.toMatchObject(refused);
  });
  it('accepts a second Telegram account connected by the same user',async()=>{
   expect((await createForwardTask(database({dialogs:discoveredRows(),identity:456}).db,actor,{...draft,sourceId:''})).targetIds).toEqual([target]);

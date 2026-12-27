@@ -19,7 +19,7 @@ import { useForwardingApi, blankForwardDraft } from '@/lib/forwarding-client';
 import { useAccountsApi, accountForwardReason, accountStatus } from '@/lib/accounts-client';
 import { useMe } from '@/lib/api-client';
 import { useOwnDiscovery } from '@/lib/discovery-client';
-import { unifyGroups, unifySources, senderFor, groupBlockReason, planSends, effectiveSelection, perAccountCounts, selectWithinLimit } from '@/lib/forward-targets';
+import { unifyGroups, unifySources, sourceOwners, senderFor, groupBlockReason, planSends, effectiveSelection, perAccountCounts, selectWithinLimit } from '@/lib/forward-targets';
 import { groupLimitFor } from '@/lib/backend/forwarding';
 import { MessagePicker } from '@/components/MessagePicker';
 import { SourceChatPicker } from '@/components/SourceChatPicker';
@@ -86,10 +86,12 @@ function Index() {
   const dialogs = discovery.query.data?.items ?? [];
   const allGroups = unifyGroups(dialogs, forwardApi.settings.allowChannels);
   const sources = unifySources(dialogs);
-  const [sourceChat, setSourceChat] = useState('');
+  // The picked source is one account's own row of a chat; that exact account reads its history and forwards from it.
+  const [sourceId, setSourceId] = useState('');
+  const sourceRow = sources.find(s => s.id === sourceId);
+  const sourceChat = sourceRow?.chatId ?? '';
   const groups = allGroups.filter(g => g.chatId !== sourceChat);
-  // Only the viewer's own Telegram account reads a source chat, and it must be chosen for forwarding.
-  const sourcePick = sourceChat ? order.map(id => dialogs.find(d => d.source && d.telegram_chat_id === sourceChat && d.account_id === id && d.access_status === 'accessible')).find(Boolean) : undefined;
+  const sourcePick = sourceRow && order.includes(sourceRow.accountId) ? sourceRow : undefined;
   // Original messages are forwarded whenever a source chat is chosen and either a media type is active or messages were picked.
   const pickedIds = draft.messageIds.trim() ? draft.messageIds.split(/[\s,]+/).map(Number).filter(n => Number.isInteger(n) && n > 0) : [];
   const original = Boolean(sourceChat) && (type !== 'Text' || pickedIds.length > 0);
@@ -152,8 +154,9 @@ function Index() {
       const lines: string[] = []; let failures = unassigned.length;
       if (unassigned.length) lines.push(`${unassigned.length} group(s) skipped: no selected account can send there`);
       for (const [accountId, targetIds] of perAccount) {
-        const sourceId = sourceChat ? dialogs.find(d => d.source && d.telegram_chat_id === sourceChat && d.account_id === accountId && d.access_status === 'accessible')?.id ?? '' : '';
-        if (sourceChat && !sourceId) { failures++; lines.push(`${label(accountId)}: only your own Telegram account can forward messages from the Source Chat`); continue; }
+        // Only the account that owns the picked source chat forwards from it; no other account stands in.
+        const sourceId = sourceRow && sourceRow.accountId === accountId ? sourceRow.id : '';
+        if (sourceRow && !sourceId) { failures++; lines.push(`${label(accountId)}: this source chat belongs to ${label(sourceRow.accountId)}; only that account can forward its messages`); continue; }
         try {
           const task = await forwardApi.create({ ...draft, accountId, sourceId, idempotencyKey: `${draft.idempotencyKey}_${accountId}`, name: !original ? msg.trim().slice(0,80) || 'Text forwarding' : 'Source message forwarding', targetIds, messageType: !original ? 'Custom message' : 'Recent messages', message: !original ? msg : '', media: original, messageLimit: !original ? draft.messageLimit : Math.min(forwardApi.settings.messageLimit, Math.max(pickedIds.length, draft.messageLimit)), delay: forwardApi.settings.delay, repeat: type === 'Text' && !sourceChat && repeat, repeatEverySec: Math.max(repeatEvery, forwardApi.settings.delay) }, true);
           lines.push(`${label(accountId)}: ${task.name} queued for ${targetIds.length} group(s)`);
@@ -246,12 +249,12 @@ function Index() {
         </div>
 
         <section className="space-y-3 border-y border-primary py-3">
-          <SourceChatPicker sources={sources} account={discovery.query.data?.source_account} loading={discovery.query.isPending} value={sourceChat} onChange={id => { setSourceChat(id); setDraft(d => ({ ...d, messageIds: '' })); }} />
+          <SourceChatPicker sources={sources} owners={sourceOwners(discovery.query.data?.accounts ?? [])} account={discovery.query.data?.source_account} loading={discovery.query.isPending} value={sourceId} onChange={id => { setSourceId(id); setDraft(d => ({ ...d, messageIds: '' })); }} />
           {sourceChat && (sourcePick ? <div className="space-y-2">
             <p className="text-xs font-semibold">Messages to Forward</p>
-            <MessagePicker accountId={sourcePick.account_id} sourceId={sourcePick.id} selected={pickedIds} onChange={ids => setDraft(d => ({ ...d, messageIds: ids.join(', ') }))} max={forwardApi.settings.messageLimit} {...(type === 'Text' ? { emptyNote: 'No message chosen: your typed message is sent. Choose messages here to forward the originals instead.' } : {})} />
+            <MessagePicker key={sourcePick.id} accountId={sourcePick.accountId} sourceId={sourcePick.id} selected={pickedIds} onChange={ids => setDraft(d => ({ ...d, messageIds: ids.join(', ') }))} max={forwardApi.settings.messageLimit} {...(type === 'Text' ? { emptyNote: 'No message chosen: your typed message is sent. Choose messages here to forward the originals instead.' } : {})} />
             <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={draft.asCopy} onChange={e => setDraft(d => ({ ...d, asCopy: e.target.checked }))} className="mt-0.5" /><span>Send as a copy without the original sender name<span className="block text-xs text-muted-foreground">Off: Telegram's own forward keeps the sender name, formatting, captions and media. Protected messages can be neither forwarded nor copied.</span></span></label>
-          </div> : <p className="text-xs text-destructive">Select your own Telegram account under Use for Forwarding to read this source chat.</p>)}
+          </div> : <p className="text-xs text-destructive">{sourceRow ? `Select ${label(sourceRow.accountId)} under Use for Forwarding: only the account that owns this source chat can read and forward it.` : 'Select the account that owns this source chat under Use for Forwarding.'}</p>)}
           <div className="space-y-2 text-xs">
             <p>Authorized Accounts ({order.length} of {accountRows.length} used for forwarding)</p>
             {accountApi.query.error && <p role="alert" className="break-words text-destructive">{accountApi.query.error.message}</p>}

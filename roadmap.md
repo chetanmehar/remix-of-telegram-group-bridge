@@ -89,3 +89,6 @@ Steps 1–17 remain intact. No Step 19 work.
 ## Source chat picker with three buttons (27 Dec)
 - [x] Dropdown replaced by Groups / Channels / Bots buttons; one source chat, history opens on selection; server reports whether the own (Owner) account is usable and never falls back to other accounts; tests + phone-sized check.
 - [ ] Live check with the real Owner account, a bot message with buttons and a test group on Koyeb: blocked (no access from here).
+
+## Per-user connected-account source chats (27 Dec)
+- [x] Source chats come from every account the logged-in user connected (not only the Owner-ID account); Groups / Channels / Bots lists are split per account with name and masked phone; history and forwarding use exactly the owning account; two-user, two-accounts-each isolation tests on server and Worker.

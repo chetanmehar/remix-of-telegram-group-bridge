@@ -46,7 +46,7 @@ async function resources(db: Db, userId: number, task: Pick<ForwardCreate, 'acco
  for (const dialog of discovered) {
   const restriction = await db.collection('groups').findOne({ user_id: userId, telegram_chat_id: dialog['telegram_chat_id'] });
   const sourceRole = String(dialog['_id']) === task.sourceId;
-  // A source chat must belong to the task owner's own Telegram account; bots and private chats are never destinations.
+  // A source chat must belong to an account the task owner connected themselves; bots and private chats are never destinations.
   if (sourceRole ? !ownSourceAccount(account, userId) || dialog['user_id'] !== userId || !SOURCE_TYPES.includes(String(dialog['type'])) : personalTypes.includes(String(dialog['type']))) continue;
   if (restriction && (!restriction['is_active'] || !restriction['access_enabled'] || restriction['user_removed'] || !(sourceRole ? restriction['permissions']?.source : restriction['permissions']?.forwarding && restriction['permissions']?.target))) continue;
   allowedDialogs.push(dialog);
@@ -54,7 +54,7 @@ async function resources(db: Db, userId: number, task: Pick<ForwardCreate, 'acco
  const source = noSource ? null : legacySource ?? allowedDialogs.find(d => String(d['_id']) === task.sourceId);
  const targets = task.targetIds.map(id => legacyTargets.find(d => String(d['_id']) === id) ?? allowedDialogs.find(d => String(d['_id']) === id)).filter((d): d is Document => d !== undefined);
 
- if (!noSource && !source) throw new HttpError(403, 'Source chat is not available: source chats come only from your own Telegram account');
+ if (!noSource && !source) throw new HttpError(403, 'Source chat is not available: source chats come only from Telegram accounts you connected yourself');
  if (targets.length !== task.targetIds.length) throw new HttpError(403, `${task.targetIds.length - targets.length} selected group(s) are not verified sendable for this Telegram account; rescan and select again`);
  if (source && targets.some(g => g['telegram_chat_id'] === source['telegram_chat_id'])) throw new HttpError(400, 'Source cannot be a target');
  return { user, plan, settings, source, targets, account };

@@ -47,7 +47,7 @@ export async function permittedAccountDialog(db, userId, chatId, accountId, sour
   const allowChannels = source ? false : (await db.collection('forwarding_settings').findOne({ key: 'global' }))?.values?.allowChannels === true;
   const dialog = await db.collection('telegram_account_dialogs').findOne({ account_id: accountId, telegram_chat_id: chatId, access_status: 'accessible', ...(source ? {} : { send_permission: 'allowed', type: { $in: allowChannels ? ['group', 'supergroup', 'channel'] : ['group', 'supergroup'] } }) });
   if (!dialog) return null;
-  // A source chat is read only through the task owner's own Telegram account, never an assigned or other connected profile.
+  // A source chat is read only through an account the task owner connected themselves, never one connected by another user.
   if (source && (!ownSourceAccount(account, userId) || !SOURCE_TYPES.includes(dialog.type) || dialog.user_id !== userId)) return null;
   // Bot conversations and private chats are never destinations.
   if (!source && ['private', 'bot'].includes(dialog.type)) return null;

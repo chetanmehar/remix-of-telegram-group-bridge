@@ -26,12 +26,17 @@ describe('Telegram message import requests', () => {
   it('queues a request for the Worker and never returns messages itself', async () => { const { db, data } = database(); const r = await requestMessagePreview(db, { tgId: 5, isOwner: false }, input); expect(r.status).toBe('queued'); expect(data['telegram_message_previews']?.[0]?.['chat_id']).toBe('-1001'); });
   it('refuses an account that belongs to another user', async () => { await expect(requestMessagePreview(database('approved', 6).db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 }); });
   it('refuses users the Owner has not approved', async () => { await expect(requestMessagePreview(database('pending').db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 }); });
-  it('reads a source chat only through the requester\'s own Telegram account', async () => {
-    await expect(requestMessagePreview(database('approved', 5, 77).db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403, message: 'Source chats can be read only through your own Telegram account' });
+  it('reads a source chat through any account the requester connected, never one connected by another user', async () => {
+    // A second Telegram identity connected by user 5 is still user 5's account.
+    expect((await requestMessagePreview(database('approved', 5, 77).db, { tgId: 5, isOwner: false }, input)).status).toBe('queued');
+    const refused = { status: 403, message: 'Source chats can be read only through a Telegram account you connected yourself' };
+    // User 6's account assigned to user 5: user 5 may send with it but never read its chats, and neither may the Owner.
     const assigned = database('approved', 6, 6); Object.assign(assigned.data['telegram_accounts']![0]!, { assigned_user_id: 5, authorized_user_ids: [5] }); assigned.data['telegram_account_dialogs']![0]!['user_id'] = 6;
-    await expect(requestMessagePreview(assigned.db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 });
+    await expect(requestMessagePreview(assigned.db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject(refused);
     assigned.data['users']!.push({ _id: new ObjectId(), telegram_id: 1000000001, account_status: 'active' });
     await expect(requestMessagePreview(assigned.db, { tgId: 1000000001, isOwner: true }, input)).rejects.toMatchObject({ status: 403 });
+    // User 6 cannot read user 5's account at all.
+    await expect(requestMessagePreview(database().db, { tgId: 6, isOwner: false }, input)).rejects.toMatchObject({ status: 403 });
   });
   it('reads a bot conversation only for the user who connected the session, and never a private chat', async () => {
     const own = database(); own.data['telegram_account_dialogs']![0]!['type'] = 'bot'; own.data['telegram_account_dialogs']![0]!['user_id'] = 5;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { DiscoveredDialog } from './backend/dialog-discovery';
-import { unifyGroups, senderFor, groupBlockReason, planSends, effectiveSelection, unifySources } from './forward-targets';
+import type { DiscoveredDialog, DiscoveryStatus } from './backend/dialog-discovery';
+import { unifyGroups, senderFor, groupBlockReason, planSends, effectiveSelection, unifySources, sourceOwners } from './forward-targets';
 
 // Test-only catalogue rows; these prove selection rules, not a live Telegram scan.
 const row = (id: string, chat: string, account: string, extra: Partial<DiscoveredDialog> = {}): DiscoveredDialog => ({ id, account_id: account, telegram_chat_id: chat, title: `Group ${chat}`, member_count: null, username: null, type: 'supergroup', access_status: 'accessible', send_permission: 'allowed', send_reason: 'Member with permission to send messages', membership: 'member', source: false, last_synced_at: null, ...extra });
@@ -17,6 +17,14 @@ describe('unified group list across accounts', () => {
   });
   it('offers as sources only the chats the server marked as the viewer\'s own account', () => {
     expect(unifySources([row('c', '-1', 'A', { type: 'channel', source: true }), row('o', '-2', 'B', { type: 'channel' }), row('g', '-3', 'B', { source: false })]).map(s => s.chatId)).toEqual(['-1']);
+  });
+  it('keeps the same chat apart per account, so history and forwarding use exactly the account that was picked', () => {
+    const list = unifySources([row('a1', '-1', 'A', { source: true }), row('b1', '-1', 'B', { source: true })]);
+    expect(list.map(s => [s.id, s.accountId, s.chatId])).toEqual([['a1', 'A', '-1'], ['b1', 'B', '-1']]);
+  });
+  it('lists as source accounts only those the server marked, with name and masked phone', () => {
+    const acc = (account_id: string, extra: Partial<DiscoveryStatus>): DiscoveryStatus => ({ account_id, label: `Acc ${account_id}`, connection_status: 'connected', account_status: 'active', enabled: true, forwarding_enabled: true, phone_masked: '+91•••••210', sendable: 0, unverified: 0, destination_ids: [], status: 'synced', discovered: 0, synced: 0, failed: 0, pages: 0, pagination_complete: true, last_synced_at: null, next_sync_at: null, next_attempt_at: null, error: '', ...extra });
+    expect(sourceOwners([acc('A', { source: 'ready' }), acc('B', { source: 'unavailable' }), acc('C', {})])).toEqual([{ id: 'A', name: 'Acc A', phone: '+91•••••210', ready: true }, { id: 'B', name: 'Acc B', phone: '+91•••••210', ready: false }]);
   });
 });
 

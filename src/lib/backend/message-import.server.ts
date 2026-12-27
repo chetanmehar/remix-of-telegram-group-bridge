@@ -17,7 +17,7 @@ export async function requestMessagePreview(db: Db, actor: Actor, input: unknown
   if (blocked) throw new HttpError(403, blocked);
   const dialog = await db.collection('telegram_account_dialogs').findOne({ _id: oid(q.sourceId), account_id: q.accountId, access_status: 'accessible' });
   if (!dialog) throw new HttpError(403, 'This Telegram account cannot read the selected chat; scan the account again');
-  if (!ownSourceAccount(account, actor.tgId) || dialog['user_id'] !== actor.tgId || !SOURCE_TYPES.includes(String(dialog['type']))) throw new HttpError(403, 'Source chats can be read only through your own Telegram account');
+  if (!ownSourceAccount(account, actor.tgId) || dialog['user_id'] !== actor.tgId || !SOURCE_TYPES.includes(String(dialog['type']))) throw new HttpError(403, 'Source chats can be read only through a Telegram account you connected yourself');
   const now = new Date();
   const waiting = await db.collection(COLLECTION).countDocuments({ user_id: actor.tgId, status: { $in: ['queued', 'running'] }, expires_at: { $gt: now } });
   if (waiting >= 3) throw new HttpError(429, 'Earlier message requests are still loading; wait a moment');

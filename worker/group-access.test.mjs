@@ -42,7 +42,7 @@ test("a Bot-verified channel is never a forwarding destination and keeps its sta
   assert.equal(updates.length, 0);
 });
 
-test('source chats are read only through the task owner\'s own Telegram account', async () => {
+test('source chats are read through any account the task owner connected, never one connected by another user', async () => {
   const { ObjectId } = await import('mongodb'); const { Query } = await import('mingo');
   const { permittedAccountDialog } = await import('./group-access.mjs'); const accountId = 'a'.repeat(24);
   const account = { _id: new ObjectId(accountId), user_id: 123, telegram_user_id: 123, connection_status: 'connected', enabled: true, forwarding_enabled: true };
@@ -53,10 +53,32 @@ test('source chats are read only through the task owner\'s own Telegram account'
   for (const type of ['group', 'channel', 'bot']) { dialog.type = type; assert.ok(await permittedAccountDialog(db, 123, '-100111', accountId, true), type); }
   dialog.type = 'private'; assert.equal(await permittedAccountDialog(db, 123, '-100111', accountId, true), null, 'private chats are not sources');
   dialog.type = 'channel'; account.telegram_user_id = 999;
-  assert.equal(await permittedAccountDialog(db, 123, '-100111', accountId, true), null, 'another profile connected by the same person is not a source');
-  account.telegram_user_id = 123; account.assigned_user_id = 456; account.authorized_user_ids = [456];
+  assert.ok(await permittedAccountDialog(db, 123, '-100111', accountId, true), 'a second Telegram identity connected by the same user is a source');
+  assert.equal(await permittedAccountDialog(db, 456, '-100111', accountId, true), null, 'another user never reads it');
+  account.assigned_user_id = 456; account.authorized_user_ids = [456];
   assert.equal(await permittedAccountDialog(db, 456, '-100111', accountId, true), null, 'the assigned user never reads the account owner\'s chats');
   assert.equal(await permittedAccountDialog(db, 123, '-100111', accountId, true), null, 'an account handed to someone else is closed to its owner');
+});
+
+test('two users with two connected accounts each: source chats stay completely isolated', async () => {
+  const { ObjectId } = await import('mongodb'); const { Query } = await import('mingo');
+  const { permittedAccountDialog } = await import('./group-access.mjs');
+  const ids = { a1: '1'.repeat(24), a2: '2'.repeat(24), b1: '3'.repeat(24), b2: '4'.repeat(24) };
+  const acc = (id, user, tg) => ({ _id: new ObjectId(id), user_id: user, telegram_user_id: tg, connection_status: 'connected', enabled: true, forwarding_enabled: true });
+  const dlg = (id, user, chat, type) => ({ account_id: id, user_id: user, telegram_chat_id: chat, type, access_status: 'accessible', send_permission: 'allowed' });
+  const rows = { users: [{ telegram_id: 100, account_status: 'active' }, { telegram_id: 200, account_status: 'active' }], user_authorizations: [{ user_id: 100, status: 'approved' }, { user_id: 200, status: 'approved' }],
+    telegram_accounts: [acc(ids.a1, 100, 100), acc(ids.a2, 100, 101), acc(ids.b1, 200, 200), acc(ids.b2, 200, 201)],
+    telegram_account_dialogs: [dlg(ids.a1, 100, '-1', 'supergroup'), dlg(ids.a2, 100, '-2', 'channel'), dlg(ids.a2, 100, '77', 'bot'), dlg(ids.b1, 200, '-3', 'group'), dlg(ids.b2, 200, '-4', 'channel'), dlg(ids.b2, 200, '77', 'bot')] };
+  const db = { collection: name => ({ findOne: async filter => rows[name]?.find(row => new Query(filter).test(row)) ?? null }) };
+  const mine = { 100: [[ids.a1, '-1'], [ids.a2, '-2'], [ids.a2, '77']], 200: [[ids.b1, '-3'], [ids.b2, '-4'], [ids.b2, '77']] };
+  for (const user of [100, 200]) for (const [account, chat] of mine[user]) assert.ok(await permittedAccountDialog(db, user, chat, account, true), `user ${user} reads ${chat} through own account`);
+  for (const [user, other] of [[100, 200], [200, 100]]) for (const [account, chat] of mine[other]) {
+    assert.equal(await permittedAccountDialog(db, user, chat, account, true), null, `user ${user} never reads user ${other}'s chat ${chat}`);
+    assert.equal(await permittedAccountDialog(db, user, chat, account), null, `user ${user} never sends through user ${other}'s account`);
+  }
+  // The exact account matters: a chat seen only by the second account is not readable through the first, and nothing falls back.
+  assert.equal(await permittedAccountDialog(db, 100, '-2', ids.a1, true), null);
+  assert.equal(await permittedAccountDialog(db, 100, '-4', ids.a2, true), null);
 });
 
 test('bot conversations are sources only, and only for the user who connected the session', async () => {

@@ -28,7 +28,7 @@ describe('account discovery security and queue contracts (not live MongoDB/Teleg
     expect(calls.find(c => c.name === 'telegram_accounts' && c.op === 'find')?.args[0]).toMatchObject({ $or: [{ user_id: 321, assigned_user_id: { $in: [null, 321] } }, { assigned_user_id: 321, authorized_user_ids: 321 }] });
     expect(calls.find(c => c.name === 'telegram_account_dialogs' && c.op === 'find')?.args[0]).toEqual({ account_id: { $in: [id] }, type: { $nin: ['private', 'bot'] }, access_status: 'accessible' });
   });
-  it('marks source chats only on the viewer\'s own Telegram account and never lists private chats', async () => {
+  it('marks source chats on every account the viewer connected, never on an assigned account, and never lists private chats', async () => {
     const d = (title: string, type: string, user = 321) => ({ _id: new ObjectId(), account_id: id, user_id: user, telegram_chat_id: title, title, type, access_status: 'accessible' });
     const rows = [d('Own bot', 'bot'), d('Own private', 'private'), d('Own channel', 'channel'), d('Own group', 'supergroup')];
     const sources = async (account?: Record<string, unknown>, who = actor, admin = false, query: unknown = { sources: '1' }) => (await listDiscovery(database(account, null, rows).db, who, query, admin)).items.filter(i => i.source).map(i => i.title).sort();
@@ -37,8 +37,9 @@ describe('account discovery security and queue contracts (not live MongoDB/Teleg
     expect((await listDiscovery(database(own, null, rows).db, actor, { sources: '1' })).items.map(i => i.title)).not.toContain('Own private');
     // Without the source flag (group managers) nothing is a source and bots stay hidden.
     expect((await listDiscovery(database(own, null, rows).db, actor, {})).items.map(i => [i.title, i.source])).toEqual([['Own channel', false], ['Own group', false]]);
-    // Another profile connected by the same person, and an account assigned by someone else: destinations stay listed, no source chats.
-    expect(await sources({ ...own, telegram_user_id: 999 })).toEqual([]);
+    // A second Telegram identity connected by the same user is that user's account too.
+    expect(await sources({ ...own, telegram_user_id: 999 })).toEqual(['Own bot', 'Own channel', 'Own group']);
+    // An account connected by someone else and assigned here: destinations stay listed, no source chats.
     const assigned = { ...own, user_id: 999, telegram_user_id: 999, assigned_user_id: 321, authorized_user_ids: [321] };
     rows.forEach(r => { r.user_id = 999; });
     expect(await sources(assigned)).toEqual([]);
@@ -46,28 +47,45 @@ describe('account discovery security and queue contracts (not live MongoDB/Teleg
     // The Owner's admin view never exposes anyone's source chats.
     expect(await sources(assigned, { tgId: 1000000001, isOwner: true }, true)).toEqual([]);
   });
-  it('Owner picker: only the account whose Telegram ID is OWNER_TELEGRAM_ID feeds source chats, with no fallback', async () => {
-    const owner = { tgId: 1000000001, isOwner: true }, other = 'b'.repeat(24), third = 'c'.repeat(24);
-    const acc = (_id: string, tg: number, extra: Record<string, unknown> = {}) => ({ _id, user_id: 1000000001, telegram_user_id: tg, label: `Acc ${tg}`, connection_status: 'connected', account_status: 'active', enabled: true, ...extra });
-    const d = (title: string, type: string, account_id: string, user = 1000000001) => ({ _id: new ObjectId(), account_id, user_id: user, telegram_chat_id: title, title, type, access_status: 'accessible' });
-    const rows = [d('Owner group', 'supergroup', id), d('Owner channel', 'channel', id), d('Owner bot', 'bot', id), d('Other group', 'group', other), d('Other channel', 'channel', other), d('Other bot', 'bot', other), d('User group', 'group', third, 555), d('User bot', 'bot', third, 555)];
-    const run = async (accounts: Record<string, unknown>[]) => { const r = await listDiscovery(database(accounts, null, rows).db, owner, { sources: '1' }); return { sources: r.items.filter(i => i.source).map(i => i.title).sort(), titles: r.items.map(i => i.title), state: r.source_account?.state, message: r.source_account?.message ?? '' }; };
-    // Second profile connected by the Owner, and a normal user's account assigned to the Owner: never a source.
-    const second = acc(other, 777), assigned = acc(third, 555, { user_id: 555, assigned_user_id: 1000000001, authorized_user_ids: [1000000001] });
-    const ok = await run([acc(id, 1000000001), second, assigned]);
-    expect(ok.sources).toEqual(['Owner bot', 'Owner channel', 'Owner group']);
-    expect(ok.state).toBe('ready');
-    expect(ok.titles).not.toContain('Other bot'); expect(ok.titles).not.toContain('User bot');
-    // Owner account missing: clear message, no chats, no fallback to the other connected accounts.
-    const missing = await run([second, assigned]);
-    expect(missing.sources).toEqual([]); expect(missing.state).toBe('missing'); expect(missing.message).toMatch(/Owner Telegram account is not connected/);
-    // Owner account present but disconnected, expired or disabled by the Owner: same.
+  it('two users (one the Owner) with two connected accounts each see only their own accounts\' source chats', async () => {
+    const owner = { tgId: 1000000001, isOwner: true }, user = { tgId: 555, isOwner: false };
+    const o1 = id, o2 = 'b'.repeat(24), u1 = 'c'.repeat(24), u2 = 'd'.repeat(24);
+    const acc = (_id: string, by: number, tg: number, label: string, extra: Record<string, unknown> = {}) => ({ _id, user_id: by, telegram_user_id: tg, label, phone_masked: `+91•••${tg % 1000}`, connection_status: 'connected', account_status: 'active', enabled: true, ...extra });
+    const d = (title: string, type: string, account_id: string, by: number) => ({ _id: new ObjectId(), account_id, user_id: by, telegram_chat_id: title, title, type, access_status: 'accessible' });
+    const all = [acc(o1, 1000000001, 1000000001, 'Owner Main'), acc(o2, 1000000001, 777, 'Owner Second'), acc(u1, 555, 555, 'User Main'), acc(u2, 555, 888, 'User Second')];
+    const rows = [d('O1 group', 'supergroup', o1, 1000000001), d('O1 bot', 'bot', o1, 1000000001), d('O2 channel', 'channel', o2, 1000000001), d('O2 bot', 'bot', o2, 1000000001), d('U1 group', 'group', u1, 555), d('U1 bot', 'bot', u1, 555), d('U2 channel', 'channel', u2, 555), d('U2 bot', 'bot', u2, 555)];
+    const run = async (who: typeof owner, accounts = all) => { const r = await listDiscovery(database(accounts, null, rows).db, who, { sources: '1' }); return { titles: r.items.map(i => i.title).sort(), sources: r.items.filter(i => i.source).map(i => `${i.title}@${i.account_id}`).sort(), accounts: r.accounts.map(a => [a.label, a.phone_masked, a.source]), state: r.source_account?.state, message: r.source_account?.message ?? '' }; };
+    // The Owner login is not restricted to the OWNER_TELEGRAM_ID account: both accounts the Owner connected feed the list, each chat tied to its account.
+    const o = await run(owner);
+    expect(o.sources).toEqual([`O1 bot@${o1}`, `O1 group@${o1}`, `O2 bot@${o2}`, `O2 channel@${o2}`]);
+    expect(o.titles).toEqual(['O1 bot', 'O1 group', 'O2 bot', 'O2 channel']);
+    expect(o.accounts).toEqual([['Owner Main', '+91•••1', 'ready'], ['Owner Second', '+91•••777', 'ready']]);
+    expect(o.state).toBe('ready');
+    const u = await run(user);
+    expect(u.sources).toEqual([`U1 bot@${u1}`, `U1 group@${u1}`, `U2 bot@${u2}`, `U2 channel@${u2}`]);
+    expect(u.titles).toEqual(['U1 bot', 'U1 group', 'U2 bot', 'U2 channel']);
+    expect(u.accounts.map(a => a[0])).toEqual(['User Main', 'User Second']);
+    // The user's account assigned to the Owner: usable for sending, its chats never become Owner source chats.
+    const lent = all.map(a => a._id === u2 ? { ...a, assigned_user_id: 1000000001, authorized_user_ids: [1000000001] } : a);
+    const withLent = await run(owner, lent);
+    expect(withLent.sources).toEqual(o.sources);
+    expect(withLent.titles).not.toContain('U2 bot');
+    expect(withLent.accounts.find(a => a[0] === 'User Second')?.[2]).toBeUndefined();
+    expect((await run(user, lent)).sources).toEqual([`U1 bot@${u1}`, `U1 group@${u1}`]);
+    // One account down: only that account's chats disappear, the other keeps working; nothing is borrowed from anyone else.
     for (const broken of [{ connection_status: 'disconnected' }, { account_status: 'expired' }, { enabled: false }, { owner_enabled: false }]) {
-      const r = await run([acc(id, 1000000001, broken), second, assigned]);
-      expect(r.sources).toEqual([]); expect(r.state).toBe('unavailable'); expect(r.titles).not.toContain('Owner bot'); expect(r.message).toMatch(/not connected or authorized/);
+      const r = await run(owner, all.map(a => a._id === o1 ? { ...a, ...broken } : a));
+      expect(r.sources).toEqual([`O2 bot@${o2}`, `O2 channel@${o2}`]); expect(r.titles).not.toContain('O1 bot');
+      expect(r.accounts.find(a => a[0] === 'Owner Main')?.[2]).toBe('unavailable'); expect(r.state).toBe('ready');
     }
+    // Every own account down, or none connected: clear message, no chats, no fallback to the other user's accounts.
+    const down = await run(owner, all.map(a => a.user_id === 1000000001 ? { ...a, connection_status: 'disconnected' } : a));
+    expect(down.sources).toEqual([]); expect(down.state).toBe('unavailable'); expect(down.message).toMatch(/None of the Telegram accounts you connected/);
+    const none = await run(owner, all.filter(a => a.user_id === 555));
+    expect(none.sources).toEqual([]); expect(none.titles).toEqual([]); expect(none.state).toBe('missing'); expect(none.message).toMatch(/not connected a Telegram account yet/);
     // Group managers and the admin view get no source information at all.
-    expect((await listDiscovery(database([acc(id, 1000000001)], null, rows).db, owner, {})).source_account).toBeUndefined();
+    const plain = await listDiscovery(database(all, null, rows).db, owner, {});
+    expect(plain.source_account).toBeUndefined(); expect(plain.accounts.every(a => a.source === undefined)).toBe(true);
   });
   it('rejects another account selection before reading its catalogue', async () => {
     const { db, calls } = database(); await expect(listDiscovery(db, actor, { account_id: 'b'.repeat(24) })).rejects.toMatchObject({ status: 404 });
