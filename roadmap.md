@@ -83,5 +83,9 @@ Steps 1–17 remain intact. No Step 19 work.
 
 ## Own-account source chats (27 Dec)
 - [x] Source Chat lists only the viewer's own Telegram account in three sections (Groups and Supergroups, Channels, Bots); server, message preview, task creation and Worker refuse any other account; destinations unchanged.
-- [ ] Awaiting answers: which account counts as the Owner's own, and whether normal users keep source chats.
+- [x] Confirmed: the Owner's own account is the one matching the Owner login identity; normal users keep their own account only.
 - [ ] Live check with the real Owner account on Koyeb: blocked (no access from here).
+
+## Source chat picker with three buttons (27 Dec)
+- [x] Dropdown replaced by Groups / Channels / Bots buttons; one source chat, history opens on selection; server reports whether the own (Owner) account is usable and never falls back to other accounts; tests + phone-sized check.
+- [ ] Live check with the real Owner account, a bot message with buttons and a test group on Koyeb: blocked (no access from here).

@@ -15,7 +15,6 @@ export function MessagePicker({ accountId, sourceId, selected, onChange, max, em
   const [more, setMore] = useState(false);
   const run = useRef(0);
   // A different chat or account starts from an empty list; nothing from the previous chat stays selectable.
-  useEffect(() => { run.current++; setItems([]); setState('idle'); setNote(''); setMore(false); }, [accountId, sourceId]);
   useEffect(() => () => { run.current++; }, []);
   const load = async (older: boolean) => {
     const mine = ++run.current; setState('loading'); setNote('');
@@ -33,11 +32,14 @@ export function MessagePicker({ accountId, sourceId, selected, onChange, max, em
       if (mine === run.current) { setNote('The Worker did not answer in time; check that it is running and try again'); setState('failed'); }
     } catch (e) { if (mine === run.current) { setNote(e instanceof Error ? e.message : 'Messages could not be loaded'); setState('failed'); } }
   };
+  // The chosen chat's history opens by itself; "Reload Messages" asks again.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { setItems([]); setMore(false); void load(false); }, [accountId, sourceId]);
   const toggle = (id: number) => onChange(selected.includes(id) ? selected.filter(x => x !== id) : selected.length >= max ? selected : [...selected, id].sort((a, b) => a - b));
   return (
     <div className="space-y-2 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={state === 'loading'} onClick={() => void load(false)}>{state === 'loading' ? 'Loading messages…' : items.length ? 'Reload Messages' : 'Choose Messages'}</Button>
+        <Button type="button" variant="outline" size="sm" disabled={state === 'loading'} onClick={() => void load(false)}>{state === 'loading' ? 'Loading messages…' : 'Reload Messages'}</Button>
         <span className={selected.length >= max ? 'text-gold' : 'text-muted-foreground'}>{selected.length} of {max} selected</span>
         {selected.length > 0 && <Button type="button" variant="outline" size="sm" onClick={() => onChange([])}>Clear</Button>}
       </div>
@@ -50,7 +52,7 @@ export function MessagePicker({ accountId, sourceId, selected, onChange, max, em
             <button type="button" role="checkbox" aria-checked={on} disabled={!m.forwardable || (!on && selected.length >= max)} onClick={() => toggle(m.id)} className="grid min-h-12 w-full grid-cols-[auto_minmax(0,1fr)] items-start gap-2 p-2 text-left disabled:opacity-60">
               <span className={`mt-0.5 grid size-5 place-items-center rounded-md border-2 ${on ? 'border-primary bg-primary' : 'border-muted-foreground'}`}>{on && <Check className="size-3.5 text-primary-foreground" />}</span>
               <span className="min-w-0">
-                <span className="block break-words text-sm">{m.text || `${KIND[m.kind] ?? 'Media'} without caption`}</span>
+                <span className="block break-words text-sm">{m.kind !== 'text' && <span className="mr-1 rounded-sm bg-primary/30 px-1 text-xs">{KIND[m.kind] ?? 'Media'}</span>}{m.text || 'No caption'}</span>
                 <span className="block text-muted-foreground">#{m.id} · {KIND[m.kind] ?? 'Media'}{m.album ? ' · part of an album' : ''}{m.date ? ` · ${new Date(m.date).toLocaleString()}` : ''}{m.buttons ? ` · ${m.buttons} button${m.buttons > 1 ? 's' : ''}` : ''}</span>
                 {(m.buttonLabels ?? []).length > 0 && <span className="block break-words text-muted-foreground">Buttons: {(m.buttonLabels ?? []).map(b => `[${b.text || 'Button'}${b.kind === 'link' ? ' · link' : b.kind === 'callback' ? ' · bot action' : ''}]`).join(' ')}{m.buttons > (m.buttonLabels ?? []).length ? ` +${m.buttons - (m.buttonLabels ?? []).length} more` : ''}</span>}
                 {!m.forwardable && <span className="block text-destructive">{m.reason}</span>}
