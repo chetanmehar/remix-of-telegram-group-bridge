@@ -22,7 +22,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
         <header className="flex items-center gap-3">
           <button aria-label="Admin menu" onClick={() => setOpen(true)} className="glass grid size-10 shrink-0 place-items-center rounded-full lg:hidden"><Menu className="size-5" /></button>
           <div className="min-w-0 flex-1"><p className="truncate text-xl font-bold">Admin Panel</p><p className="truncate text-xs text-muted-foreground">Complete Control • Manage • Edit • Monitor</p></div>
-          <Bell className="size-5 shrink-0" /><p className="text-sm font-bold">Owner</p>
+          <p className="text-sm font-bold">Owner</p>
         </header>
         {note && <p role="status" className="rounded-lg border border-primary p-2 text-sm">{note}</p>}
         {children}

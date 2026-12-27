@@ -117,7 +117,7 @@ function AnalyticsPage() {
               <div key={r.k} className="flex items-center gap-1.5 rounded-lg border border-border p-1.5">
                 <button aria-label={`Pick ${r.k}`} onClick={() => { const s = new Set(picked); s.has(r.k) ? s.delete(r.k) : s.add(r.k); setPicked(s); }} className={`grid size-4 shrink-0 place-items-center rounded ${picked.has(r.k) ? "bg-success" : "border border-muted-foreground"}`}>{picked.has(r.k) && <Check className="size-3" />}</button>
                 <span className="min-w-0 flex-1 truncate text-[10px]">{r.k}</span>
-                <button aria-label={`Download ${r.k}`} disabled={!data} onClick={() => download(r.file, r.rows())}><Download className="size-4" /></button>
+                <button aria-label={`Download ${r.k}`} disabled={!data} onClick={() => download(r.file, r.rows())} className="glass rounded-md px-2 py-1 inline-flex shrink-0 items-center gap-1 text-xs"><Download className="size-4" />Download</button>
               </div>
             ))}
             <button disabled={!data || !picked.size} onClick={() => download("forwarding-reports.csv", REPORTS.filter(r => picked.has(r.k)).flatMap(r => [[r.k], ...r.rows(), []]))} className="btn-glow flex w-full items-center justify-center gap-1 rounded-full py-2 text-xs"><Download className="size-4" /> Export All Reports</button>

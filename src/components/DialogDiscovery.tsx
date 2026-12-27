@@ -47,7 +47,7 @@ export function DialogDiscovery({ owner = false }: { owner?: boolean }) {
       <p className="break-words text-muted-foreground">{data.accounts.find(a => a.account_id === d.account_id)?.label ?? d.account_id} · {d.last_synced_at ? new Date(d.last_synced_at).toLocaleString() : 'Never synced'}</p>
     </div>)}</div>
     {data && data.total > 0 && <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-      <span>{data.total} records · Page {data.page} / {data.pages}</span><div className="flex gap-1"><Button variant="ghost" size="icon" aria-label="Previous discovered groups" disabled={page <= 1} onClick={() => setPage(p => p - 1)}><ChevronLeft /></Button><Button variant="ghost" size="icon" aria-label="Next discovered groups" disabled={page >= data.pages} onClick={() => setPage(p => p + 1)}><ChevronRight /></Button></div>
+      <span>{data.total} records · Page {data.page} / {data.pages}</span><div className="flex gap-1"><Button variant="ghost" size="sm" aria-label="Previous discovered groups" disabled={page <= 1} onClick={() => setPage(p => p - 1)} className="shrink-0"><ChevronLeft />Previous</Button><Button variant="ghost" size="sm" aria-label="Next discovered groups" disabled={page >= data.pages} onClick={() => setPage(p => p + 1)} className="shrink-0"><ChevronRight />Next</Button></div>
     </div>}
   </section>;
 }

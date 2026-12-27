@@ -34,7 +34,7 @@ export function AppMenu() {
             <div className="flex items-center gap-2">
               {theme.showLogo && <div className="grid size-11 shrink-0 place-items-center rounded-full bg-secondary">{theme.logo ? <img src={assetUrl(theme.logo)} alt="App logo" className="size-10 object-contain" /> : <Send className="size-5 text-secondary-foreground" />}</div>}
               <div className="min-w-0 flex-1">{theme.showName && <p className="break-words font-bold">{brand.name}</p>}<p className="text-xs text-muted-foreground">Mini App</p></div>
-              <button aria-label="Close menu" onClick={() => setOpen(false)}><X className="size-5" /></button>
+              <button aria-label="Close menu" onClick={() => setOpen(false)} className="glass rounded-md px-2 py-1 inline-flex shrink-0 items-center gap-1 text-xs"><X className="size-5" />Close</button>
             </div>
             <nav className="space-y-2">
               {ITEMS.filter(item => { const feature = routeFeatures[item.to]; if (item.to === "/admin" && !isOwner) return false; return (!feature || settings.features[feature]) && (item.to !== "/notifications" || settings.systemNotifications); }).map(({ to, l, I }) => (

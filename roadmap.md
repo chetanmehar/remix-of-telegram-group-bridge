@@ -71,3 +71,7 @@ Steps 1–17 remain intact. No Step 19 work.
 - [x] Tests for persistence, restart recovery, expiry, Stop and duplicate prevention (139 Worker + 654 app); report BACKGROUND-FORWARDING-REPORT.md.
 - [ ] Live restart/delivery test on Koyeb with real Telegram and Atlas: blocked from here; needs redeploy of web + Worker.
 
+
+## Complete UI button cleanup (27 Dec)
+- [x] Label every icon-only action, remove duplicate header shortcuts and the decorative Owner bell, confirm remaining Deletes; all pages opened at phone and desktop size. Report: UI-CLEANUP-REPORT.md.
+- [ ] Click through Owner table rows with real data: needs the deployed app with MongoDB.

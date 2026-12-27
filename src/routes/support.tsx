@@ -148,7 +148,7 @@ function SupportPage() {
         </section>}
 
         {activeId && <section className={box} aria-label="Ticket details">
-          <div className="mb-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2"><p className="truncate font-semibold">{activeId} {detail && `· ${detail.ticket.subject}`}</p><button aria-label="Close ticket details" onClick={() => setActiveId(null)}><X className="size-4" /></button></div>
+          <div className="mb-2 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2"><p className="truncate font-semibold">{activeId} {detail && `· ${detail.ticket.subject}`}</p><button aria-label="Close ticket details" onClick={() => setActiveId(null)} className="glass rounded-md px-2 py-1 inline-flex shrink-0 items-center gap-1 text-xs"><X className="size-4" />Close</button></div>
           {detailQ.isError && <p className="text-xs text-destructive">{errText(detailQ.error)}</p>}
           {detail && <>
             <p className="mb-2 text-[10px] text-muted-foreground">{detail.ticket.category_name} · <span className={`rounded-full border px-1.5 ${ST[detail.ticket.status]}`}>{STATUS_LABEL[detail.ticket.status]}</span> · Created {fmt(detail.ticket.created_at)}</p>

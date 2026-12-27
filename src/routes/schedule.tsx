@@ -160,7 +160,7 @@ function SchedulePage() {
         </section>
 
         {open && <section className="glass space-y-1 rounded-2xl p-3" aria-label="Task history">
-          <div className="flex items-center justify-between"><p className="flex items-center gap-1 text-sm font-semibold"><History className="size-4" /> Task History</p><button aria-label="Close history" onClick={() => setOpen(null)}><X className="size-4" /></button></div>
+          <div className="flex items-center justify-between"><p className="flex items-center gap-1 text-sm font-semibold"><History className="size-4" /> Task History</p><button aria-label="Close history" onClick={() => setOpen(null)} className="glass rounded-md px-2 py-1 inline-flex shrink-0 items-center gap-1 text-xs"><X className="size-4" />Close</button></div>
           {(logsQ.data?.logs ?? []).map((l, i) => <p key={i} className="border-b border-border/50 py-1 text-[10px]"><span className="text-muted-foreground">{fmtWhen(l.createdAt)}</span> · {l.outcome.replace(/_/g, " ")} {l.occurrence ? `#${l.occurrence}` : ""} {l.message && `— ${l.message}`}</p>)}
           {logsQ.isSuccess && !logsQ.data.logs.length && <p className="text-[10px] text-muted-foreground">No runs yet</p>}
           <p className="pt-1 text-[9px] text-muted-foreground">{ACTION_LABEL["forward"]}: each run creates a forwarding job; delivery counts come from Telegram confirmations.</p>

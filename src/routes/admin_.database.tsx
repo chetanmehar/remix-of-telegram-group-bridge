@@ -353,12 +353,12 @@ function DatabasePage() {
                 {b.error && <p className="text-gold">{b.error}</p>}
                 <div className="mt-1 flex flex-wrap gap-1">
                   {[
-                    { a: "download", label: "Prepare download", icon: <Download /> },
-                    { a: "verify", label: "Verify integrity", icon: <ShieldCheck /> },
+                    { a: "download", label: "Prepare download", text: "Download", icon: <Download /> },
+                    { a: "verify", label: "Verify integrity", text: "Verify", icon: <ShieldCheck /> },
                   ].map((v) => (
                     <Button
                       key={v.a}
-                      size="icon"
+                      size="sm"
                       variant="ghost"
                       title={v.label}
                       aria-label={`${v.label} ${b._id}`}
@@ -366,10 +366,11 @@ function DatabasePage() {
                       onClick={() => void action({ action: v.a, id: b._id })}
                     >
                       {v.icon}
+                      {v.text}
                     </Button>
                   ))}
                   <Button
-                    size="icon"
+                    size="sm"
                     variant="ghost"
                     aria-label={`Restore ${b._id}`}
                     title="Preview restore"
@@ -379,11 +380,9 @@ function DatabasePage() {
                       setConfirmation("");
                       void action({ action: "verify", id: b._id });
                     }}
-                  >
-                    <RotateCcw className="text-gold" />
-                  </Button>
+                   className="shrink-0"><RotateCcw className="text-gold" />Restore</Button>
                   <Button
-                    size="icon"
+                    size="sm"
                     variant="ghost"
                     aria-label={`Delete ${b._id}`}
                     title="Delete backup"
@@ -393,9 +392,7 @@ function DatabasePage() {
                       setPreview(null);
                       setConfirmation("");
                     }}
-                  >
-                    <Trash2 className="text-destructive" />
-                  </Button>
+                   className="shrink-0"><Trash2 className="text-destructive" />Delete</Button>
                 </div>
               </li>
             ))}
