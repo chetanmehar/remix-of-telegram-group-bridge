@@ -41,3 +41,12 @@ export function acknowledgementIds(result, randomId) {
  }
  return [...new Set(ids)];
 }
+
+// Compares the inline keyboard of the original with the message Telegram returned for this delivery.
+export function buttonNote(source, response, messageIds, asCopy = false) {
+  if (!(source?.replyMarkup?.rows ?? []).length) return '';
+  const delivered = (response?.updates ?? []).find(u => messageIds.includes(u?.message?.id))?.message;
+  if (!delivered) return 'Telegram did not report whether the inline buttons were kept';
+  if ((delivered.replyMarkup?.rows ?? []).length) return 'Inline buttons kept';
+  return asCopy ? 'Telegram removed the inline buttons: a copy sent from a personal account cannot carry them (turn off "Send as a copy")' : 'Telegram removed the inline buttons from this forward';
+}

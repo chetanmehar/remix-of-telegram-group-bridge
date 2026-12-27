@@ -1,5 +1,5 @@
 import type { Db, Document } from 'mongodb';
-import { discoveryInput, discoveryQuery, destinationInput } from './dialog-discovery';
+import { discoveryInput, discoveryQuery, destinationInput, personalTypes } from './dialog-discovery';
 import { HttpError } from './http.server';
 import { requireAuthorizedUser } from './authorization.server';
 import { accountScope } from './accounts';
@@ -28,7 +28,9 @@ export async function listDiscovery(db: Db, actor: Actor, input: unknown, admin 
   const ids = accounts.map(a => String(a['_id']));
   // The account IDs above are the security boundary; dialog user_id remains the original session owner.
   const allowChannels = await channelsAllowed(db);
-  const filter = { account_id: q.account_id ?? { $in: ids }, ...(!(admin && actor.isOwner) ? { access_status: 'accessible' } : {}) };
+  // Private chats and bots appear only as forwarding sources, and only for the user who connected that session: never in the group managers, the Owner view or for an assigned user.
+  const personal = q.sources && !admin ? { $or: [{ type: { $nin: personalTypes } }, { user_id: actor.tgId }] } : { type: { $nin: personalTypes } };
+  const filter = { account_id: q.account_id ?? { $in: ids }, ...personal, ...(!(admin && actor.isOwner) ? { access_status: 'accessible' } : {}) };
   const [syncs, items, total, counts] = await Promise.all([
     db.collection<Document & { _id: string }>('telegram_dialog_syncs').find({ _id: { $in: ids } }).toArray(),
     db.collection('telegram_account_dialogs').find(filter, { projection: { account_id: 1, telegram_chat_id: 1, title: 1, member_count: 1, username: 1, type: 1, access_status: 1, send_permission: 1, send_reason: 1, membership: 1, last_synced_at: 1 } }).sort({ title: 1, _id: 1 }).skip((q.page - 1) * q.limit).limit(q.limit).toArray(),

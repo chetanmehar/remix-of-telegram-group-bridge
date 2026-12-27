@@ -1,7 +1,7 @@
 import { Api, utils } from 'teleproto';
 import bigInt from 'big-integer';
 import { createHash } from 'node:crypto';
-import { acknowledgementIds, nextUtcDay } from './forwarding-core.mjs';
+import { acknowledgementIds, nextUtcDay, buttonNote } from './forwarding-core.mjs';
 import { permittedAccountDialog } from './group-access.mjs';
 import { ObjectId } from 'mongodb';
 import { authorizedAccount, leaseAccount, releaseAccount, openAccount, failAccount, authFailure } from './account-runtime.mjs';
@@ -29,11 +29,14 @@ export async function peer(client, db, task, chatId, source) {
   if (!group) throw new Error('Group access unavailable');
   let entity;
   const saved = dialog?.input_peer;
-  const savedPeer = saved?.kind === 'channel' ? new Api.InputPeerChannel({ channelId: bigInt(saved.id), accessHash: bigInt(saved.hash) }) : saved?.kind === 'chat' ? new Api.InputPeerChat({ chatId: bigInt(saved.id) }) : null;
+  const savedPeer = saved?.kind === 'channel' ? new Api.InputPeerChannel({ channelId: bigInt(saved.id), accessHash: bigInt(saved.hash) }) : saved?.kind === 'chat' ? new Api.InputPeerChat({ chatId: bigInt(saved.id) }) : saved?.kind === 'user' ? new Api.InputPeerUser({ userId: bigInt(saved.id), accessHash: bigInt(saved.hash) }) : null;
   try { entity = await client.getEntity(savedPeer ?? (group.username ? `@${group.username.replace(/^@/, '')}` : bigInt(chatId))); }
   catch (error) { if (error.seconds || authFailure(error)) throw error; if (dialog) throw new Error('Sync this Telegram account again to refresh its chat access'); await client.getDialogs({ limit: 200 }); entity = await client.getEntity(bigInt(chatId)); }
   if (utils.getPeerId(entity).toString() !== chatId || (source && entity.noforwards)) throw new Error('Telegram chat identity or protected-content access denied');
-  if (entity.className === 'Channel') {
+  if (entity.className === 'User') {
+    // A private chat or bot conversation is only ever read as a source, through the session that owns the conversation.
+    if (!source || !dialog || !['private', 'bot'].includes(dialog.type)) throw new Error('Private chats and bots can only be message sources');
+  } else if (entity.className === 'Channel') {
     const { participant } = await client.getParticipant(entity, 'me');
     if (dialog && (entity.left || participant.className === 'ChannelParticipantLeft' || participant.className === 'ChannelParticipantBanned' && (participant.left || participant.bannedRights?.viewMessages || !source && participant.bannedRights?.sendMessages))) throw new Error('Connected account cannot access or send to this chat');
     if (dialog && !source && !['ChannelParticipantCreator', 'ChannelParticipantAdmin'].includes(participant.className) && entity.defaultBannedRights?.sendMessages) throw new Error('Connected account cannot send to this chat');
@@ -61,10 +64,12 @@ export async function sendAccountMessage(db, context, task, chatId, messageId, o
   if (Number(me.id) !== account.telegram_user_id) throw new Error('AUTH_KEY_INVALID');
   await col.updateOne({ _id: account._id, lease_owner: context.lease }, { $set: { last_checked_at: new Date() } });
   const fromPeer = task.sourceChatId ? await cached(context, `source:${task.sourceChatId}`, 60000, () => peer(context.client, db, task, task.sourceChatId, true)) : null, toPeer = await peer(context.client, db, task, chatId, false);
+  let sourceMessage = null;
   if (task.messageType !== 'Custom message') {
     if (!fromPeer) throw Object.assign(new Error('Source group is required to forward messages'), { permissionError: true });
     const message = await cached(context, `message:${task.sourceChatId}:${messageId}`, 60000, async () => (await context.client.getMessages(fromPeer, { ids: [messageId] }))[0]);
     if (!message || message.className === 'MessageEmpty' || message.noforwards || (!task.includeMedia && message.media)) throw Object.assign(new Error(!message || message.className === 'MessageEmpty' ? 'Source message no longer exists' : message.noforwards ? 'Source message is protected: Telegram blocks forwarding and copying it' : 'Source message contains media and media forwarding is off'), { permissionError: true });
+    sourceMessage = message;
   }
   const today = new Date().toISOString().slice(0, 10);
   // Cap zero means sending is not authorized. Counters reserve attempts, not imaginary deliveries.
@@ -98,7 +103,8 @@ export async function sendAccountMessage(db, context, task, chatId, messageId, o
   const messageIds = acknowledgementIds(response, randomId);
   if (!messageIds.length) throw new Error('Telegram returned no message acknowledgement');
   await col.updateOne({ _id: account._id }, { $inc: { forwarded: 1 }, $set: { last_active_at: new Date(), last_checked_at: new Date(), updated_at: new Date() } });
-  return { ok: true, messageIds, interval: Math.max(1000, account.min_interval_ms ?? 3000) };
+  // What Telegram actually delivered decides the button report; nothing is assumed.
+  return { ok: true, messageIds, note: buttonNote(sourceMessage, response, messageIds, Boolean(task.asCopy)), interval: Math.max(1000, account.min_interval_ms ?? 3000) };
 }
 
 export async function sourceMessages(db, context, task) {

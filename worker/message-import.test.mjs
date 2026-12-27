@@ -7,7 +7,7 @@ import { sendPermission, discoveryChat } from './dialog-discovery-core.mjs';
 // Test-only adapters; these are contracts, not live Telegram certification.
 test('previews keep a short excerpt, the media kind and honest button counts', () => {
   const p = messagePreview({ id: 7, date: 1800000000, message: 'x'.repeat(500), photo: {}, media: {}, groupedId: 5n, replyMarkup: { rows: [{ buttons: [{ className: 'KeyboardButtonUrl' }, { className: 'KeyboardButtonCallback' }] }] } });
-  assert.equal(p.text.length, 200); assert.equal(p.kind, 'photo'); assert.equal(p.album, true); assert.equal(p.buttons, 2); assert.equal(p.urlButtons, 1); assert.equal(p.forwardable, true);
+  assert.equal(p.text.length, 200); assert.equal(p.kind, 'photo'); assert.equal(p.album, true); assert.equal(p.buttons, 2); assert.equal(p.urlButtons, 1); assert.equal(p.forwardable, true); assert.deepEqual(p.buttonLabels.map(b => b.kind), ['link', 'callback']);
 });
 test('protected messages are marked not forwardable with the reason', () => { const p = messagePreview({ id: 1, message: 'a', noforwards: true }); assert.equal(p.forwardable, false); assert.match(p.reason, /Telegram blocks/); });
 test('FloodWait and protected chats produce clear errors', () => { assert.match(previewError({ seconds: 30 }), /wait 30 seconds/); assert.match(previewError(new Error('Telegram chat identity or protected-content access denied')), /protects its content/); });

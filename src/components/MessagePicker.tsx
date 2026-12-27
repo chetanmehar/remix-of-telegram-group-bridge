@@ -8,7 +8,7 @@ type Loaded = { id: string; status: string; error: string; items: MessagePreview
 const KIND: Record<string, string> = { text: 'Text', photo: 'Photo', video: 'Video', voice: 'Voice', audio: 'Audio', sticker: 'Sticker', gif: 'GIF', poll: 'Poll', file: 'File', media: 'Media' };
 
 /** Lists real messages of the chosen source chat, read by the Worker through the user's own account. */
-export function MessagePicker({ accountId, sourceId, selected, onChange, max }: { accountId: string; sourceId: string; selected: number[]; onChange: (ids: number[]) => void; max: number }) {
+export function MessagePicker({ accountId, sourceId, selected, onChange, max, emptyNote = 'No message chosen: the newest messages of the source chat are forwarded.' }: { accountId: string; sourceId: string; selected: number[]; onChange: (ids: number[]) => void; max: number; emptyNote?: string }) {
   const [items, setItems] = useState<MessagePreview[]>([]);
   const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle');
   const [note, setNote] = useState('');
@@ -42,7 +42,7 @@ export function MessagePicker({ accountId, sourceId, selected, onChange, max }: 
         {selected.length > 0 && <Button type="button" variant="outline" size="sm" onClick={() => onChange([])}>Clear</Button>}
       </div>
       {note && <p role={state === 'failed' ? 'alert' : 'status'} className={`break-words ${state === 'failed' ? 'text-destructive' : 'text-gold'}`}>{note}</p>}
-      {!selected.length && <p className="text-muted-foreground">No message chosen: the newest messages of the source chat are forwarded.</p>}
+      {!selected.length && <p className="text-muted-foreground">{emptyNote}</p>}
       {state === 'ready' && !items.length && <p className="text-muted-foreground">No forwardable messages found in this chat.</p>}
       {items.length > 0 && <ul className="max-h-80 divide-y divide-border overflow-y-auto rounded-md border border-border">
         {items.map(m => { const on = selected.includes(m.id); return (
@@ -52,13 +52,14 @@ export function MessagePicker({ accountId, sourceId, selected, onChange, max }: 
               <span className="min-w-0">
                 <span className="block break-words text-sm">{m.text || `${KIND[m.kind] ?? 'Media'} without caption`}</span>
                 <span className="block text-muted-foreground">#{m.id} · {KIND[m.kind] ?? 'Media'}{m.album ? ' · part of an album' : ''}{m.date ? ` · ${new Date(m.date).toLocaleString()}` : ''}{m.buttons ? ` · ${m.buttons} button${m.buttons > 1 ? 's' : ''}` : ''}</span>
+                {(m.buttonLabels ?? []).length > 0 && <span className="block break-words text-muted-foreground">Buttons: {(m.buttonLabels ?? []).map(b => `[${b.text || 'Button'}${b.kind === 'link' ? ' · link' : b.kind === 'callback' ? ' · bot action' : ''}]`).join(' ')}{m.buttons > (m.buttonLabels ?? []).length ? ` +${m.buttons - (m.buttonLabels ?? []).length} more` : ''}</span>}
                 {!m.forwardable && <span className="block text-destructive">{m.reason}</span>}
               </span>
             </button>
           </li>); })}
       </ul>}
       {more && state !== 'loading' && <Button type="button" variant="outline" size="sm" onClick={() => void load(true)}>Load Older Messages</Button>}
-      {items.some(m => m.buttons > 0) && <p className="text-muted-foreground">Buttons: Telegram decides whether they stay on a forwarded message. A copy sent from a personal account cannot carry buttons, and callback buttons work only if the original bot is present in the destination.</p>}
+      {items.some(m => m.buttons > 0) && <p className="text-muted-foreground">Buttons are never removed by this app: messages are sent with Telegram's own forward. Telegram decides whether they stay; a copy sent from a personal account cannot carry them, and bot action buttons answer only while the original bot still handles them. After sending, the task history shows for each group whether Telegram kept the buttons.</p>}
     </div>
   );
 }

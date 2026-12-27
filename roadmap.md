@@ -75,3 +75,8 @@ Steps 1–17 remain intact. No Step 19 work.
 ## Complete UI button cleanup (27 Dec)
 - [x] Label every icon-only action, remove duplicate header shortcuts and the decorative Owner bell, confirm remaining Deletes; all pages opened at phone and desktop size. Report: UI-CLEANUP-REPORT.md.
 - [ ] Click through Owner table rows with real data: needs the deployed app with MongoDB.
+
+## Telegram message picker upgrade (27 Dec)
+- [x] Bots and private chats as sources (own session only), picker for any source chat with older pages and button labels, per-delivery button report, per-account source rule; report: MESSAGE-PICKER-REPORT.md.
+- [ ] Live test with a real account, bot chat and test group on Koyeb: blocked (no access from here).
+

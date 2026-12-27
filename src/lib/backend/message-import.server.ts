@@ -4,6 +4,7 @@ import { requireAuthorizedUser } from './authorization.server';
 import { accountBlockReason } from './accounts';
 import { oid } from './crud.server';
 import { messagePreviewRequest, type MessagePreview } from './forwarding';
+import { personalTypes } from './dialog-discovery';
 type Actor = { tgId: number; isOwner: boolean };
 const COLLECTION = 'telegram_message_previews';
 // The web service never talks to Telegram: it records a request and the Worker reads the chat with the user's authorized account.
@@ -16,6 +17,7 @@ export async function requestMessagePreview(db: Db, actor: Actor, input: unknown
   if (blocked) throw new HttpError(403, blocked);
   const dialog = await db.collection('telegram_account_dialogs').findOne({ _id: oid(q.sourceId), account_id: q.accountId, access_status: 'accessible' });
   if (!dialog) throw new HttpError(403, 'This Telegram account cannot read the selected chat; scan the account again');
+  if (personalTypes.includes(String(dialog['type'])) && dialog['user_id'] !== actor.tgId) throw new HttpError(403, 'Private chats and bots can be read only by the user who connected this Telegram account');
   const now = new Date();
   const waiting = await db.collection(COLLECTION).countDocuments({ user_id: actor.tgId, status: { $in: ['queued', 'running'] }, expires_at: { $gt: now } });
   if (waiting >= 3) throw new HttpError(429, 'Earlier message requests are still loading; wait a moment');

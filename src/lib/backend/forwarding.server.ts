@@ -1,4 +1,5 @@
 import { ObjectId, type Db, type Document, type Filter } from 'mongodb';
+import { personalTypes } from './dialog-discovery';
 import { z } from 'zod';
 import { HttpError } from './http.server';
 import { requireAuthorizedUser } from './authorization.server';
@@ -45,13 +46,14 @@ async function resources(db: Db, userId: number, task: Pick<ForwardCreate, 'acco
  for (const dialog of discovered) {
   const restriction = await db.collection('groups').findOne({ user_id: userId, telegram_chat_id: dialog['telegram_chat_id'] });
   const sourceRole = String(dialog['_id']) === task.sourceId;
+  if (personalTypes.includes(String(dialog['type'])) && (!sourceRole || dialog['user_id'] !== userId)) continue;
   if (restriction && (!restriction['is_active'] || !restriction['access_enabled'] || restriction['user_removed'] || !(sourceRole ? restriction['permissions']?.source : restriction['permissions']?.forwarding && restriction['permissions']?.target))) continue;
   allowedDialogs.push(dialog);
  }
  const source = noSource ? null : legacySource ?? allowedDialogs.find(d => String(d['_id']) === task.sourceId);
  const targets = task.targetIds.map(id => legacyTargets.find(d => String(d['_id']) === id) ?? allowedDialogs.find(d => String(d['_id']) === id)).filter((d): d is Document => d !== undefined);
 
- if (!noSource && !source) throw new HttpError(403, 'Source group is not authorized for this Telegram account');
+ if (!noSource && !source) throw new HttpError(403, 'Source chat is not authorized for this Telegram account');
  if (targets.length !== task.targetIds.length) throw new HttpError(403, `${task.targetIds.length - targets.length} selected group(s) are not verified sendable for this Telegram account; rescan and select again`);
  if (source && targets.some(g => g['telegram_chat_id'] === source['telegram_chat_id'])) throw new HttpError(400, 'Source cannot be a target');
  return { user, plan, settings, source, targets, account };
@@ -85,7 +87,7 @@ async function taskRecord(db: Db, actor: Actor, id: string) { await requireAutho
 export async function getForwardTask(db: Db, actor: Actor, id: string) {
  const t = await taskRecord(db, actor, id);
  const [counts, logs, jobs] = await Promise.all([taskCounts(db,id), db.collection('forwarding_logs').find({ taskId: id }).sort({ createdAt: -1 }).limit(200).toArray(), db.collection('forwarding_queue').find({ taskId: id }).sort({ sequence: 1 }).limit(1000).toArray()]);
- return { task: publicTask(t,counts), logs: logs.map(publicLog), jobs: jobs.map(j => ({ id: String(j._id), targetChatId: j['targetChatId'], sourceMessageId: j['sourceMessageId'] ?? null, status: j['status'], error: j['lastError'] ?? '', attempts: j['attempts'] ?? 0, sentMessageIds: j['sentMessageIds'] ?? [], nextAttemptAt: j['nextAttemptAt'] ?? null })) };
+ return { task: publicTask(t,counts), logs: logs.map(publicLog), jobs: jobs.map(j => ({ id: String(j._id), targetChatId: j['targetChatId'], sourceMessageId: j['sourceMessageId'] ?? null, status: j['status'], error: j['lastError'] ?? '', attempts: j['attempts'] ?? 0, sentMessageIds: j['sentMessageIds'] ?? [], note: String(j['note'] ?? ''), nextAttemptAt: j['nextAttemptAt'] ?? null })) };
 }
 function publicLog(l: Document) { return { id: String(l['_id']), taskId: String(l['taskId']), ownerTelegramId: l['ownerTelegramId'], event: String(l['message'] ?? l['action']), level: String(l['level'] ?? 'info'), time: l['createdAt'], targetChatId: l['targetChatId'] ?? null, accountId: l['accountId'] ?? null }; }
 export async function listForwardTasks(db: Db, actor: Actor, query: unknown) {

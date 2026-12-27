@@ -25,7 +25,13 @@ describe('account discovery security and queue contracts (not live MongoDB/Teleg
   it('only reads accounts belonging to the signed-in user and filters catalogue by those IDs', async () => {
     const { db, calls } = database(); await listDiscovery(db, actor, {});
     expect(calls.find(c => c.name === 'telegram_accounts' && c.op === 'find')?.args[0]).toMatchObject({ $or: [{ user_id: 321, assigned_user_id: { $in: [null, 321] } }, { assigned_user_id: 321, authorized_user_ids: 321 }] });
-    expect(calls.find(c => c.name === 'telegram_account_dialogs' && c.op === 'find')?.args[0]).toEqual({ account_id: { $in: [id] }, access_status: 'accessible' });
+    expect(calls.find(c => c.name === 'telegram_account_dialogs' && c.op === 'find')?.args[0]).toEqual({ account_id: { $in: [id] }, type: { $nin: ['private', 'bot'] }, access_status: 'accessible' });
+  });
+  it('private chats and bots are listed only as sources, and only for the user who connected the session', async () => {
+    const rows = [{ _id: new ObjectId(), account_id: id, user_id: 321, telegram_chat_id: '55', title: 'Own bot', type: 'bot', access_status: 'accessible' }, { _id: new ObjectId(), account_id: id, user_id: 999, telegram_chat_id: '56', title: 'Other owner chat', type: 'private', access_status: 'accessible' }, { _id: new ObjectId(), account_id: id, user_id: 999, telegram_chat_id: '-1007', title: 'Channel', type: 'channel', access_status: 'accessible' }];
+    expect((await listDiscovery(database(undefined, null, rows).db, actor, {})).items.map(i => i.title)).toEqual(['Channel']);
+    expect((await listDiscovery(database(undefined, null, rows).db, actor, { sources: '1' })).items.map(i => i.title).sort()).toEqual(['Channel', 'Own bot']);
+    expect((await listDiscovery(database(undefined, null, rows).db, { tgId: 321, isOwner: true }, { sources: '1' }, true)).items.map(i => i.title)).toEqual(['Channel']);
   });
   it('rejects another account selection before reading its catalogue', async () => {
     const { db, calls } = database(); await expect(listDiscovery(db, actor, { account_id: 'b'.repeat(24) })).rejects.toMatchObject({ status: 404 });

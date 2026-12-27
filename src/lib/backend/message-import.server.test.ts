@@ -26,6 +26,12 @@ describe('Telegram message import requests', () => {
   it('queues a request for the Worker and never returns messages itself', async () => { const { db, data } = database(); const r = await requestMessagePreview(db, { tgId: 5, isOwner: false }, input); expect(r.status).toBe('queued'); expect(data['telegram_message_previews']?.[0]?.['chat_id']).toBe('-1001'); });
   it('refuses an account that belongs to another user', async () => { await expect(requestMessagePreview(database('approved', 6).db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 }); });
   it('refuses users the Owner has not approved', async () => { await expect(requestMessagePreview(database('pending').db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 }); });
+  it('reads a private chat or bot conversation only for the user who connected the session', async () => {
+    const own = database(); own.data['telegram_account_dialogs']![0]!['type'] = 'bot'; own.data['telegram_account_dialogs']![0]!['user_id'] = 5;
+    expect((await requestMessagePreview(own.db, { tgId: 5, isOwner: false }, input)).status).toBe('queued');
+    const other = database(); other.data['telegram_account_dialogs']![0]!['type'] = 'private'; other.data['telegram_account_dialogs']![0]!['user_id'] = 6;
+    await expect(requestMessagePreview(other.db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 });
+  });
   it('refuses a chat the account cannot read', async () => { await expect(requestMessagePreview(database().db, { tgId: 5, isOwner: false }, { accountId, sourceId: 'e'.repeat(24) })).rejects.toMatchObject({ status: 403 }); });
   it('shows a loaded list only to the user who requested it', async () => { const { db } = database(); const r = await requestMessagePreview(db, { tgId: 5, isOwner: false }, input); expect((await getMessagePreview(db, { tgId: 5, isOwner: false }, r.id)).status).toBe('queued'); await expect(getMessagePreview(db, { tgId: 6, isOwner: false }, r.id)).rejects.toMatchObject({ status: 404 }); });
 });

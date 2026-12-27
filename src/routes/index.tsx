@@ -89,7 +89,10 @@ function Index() {
   const groups = allGroups.filter(g => g.chatId !== sourceChat);
   // The first chosen account that can read the source chat loads its messages.
   const sourcePick = sourceChat ? order.map(id => dialogs.find(d => d.telegram_chat_id === sourceChat && d.account_id === id && d.access_status === 'accessible')).find(Boolean) : undefined;
+  // Original messages are forwarded whenever a source chat is chosen and either a media type is active or messages were picked.
+  const sourceSection = (t: string) => t === 'channel' ? 'Channels' : t === 'bot' ? 'Bots' : t === 'private' ? 'Private chats' : 'Groups';
   const pickedIds = draft.messageIds.trim() ? draft.messageIds.split(/[\s,]+/).map(Number).filter(n => Number.isInteger(n) && n > 0) : [];
+  const original = Boolean(sourceChat) && (type !== 'Text' || pickedIds.length > 0);
   const [search, setSearch] = useState('');
   const [accountFilter, setAccountFilter] = useState('');
   const visible = groups.filter(g => (!accountFilter || g.links.some(l => l.accountId === accountFilter)) && (!search.trim() || g.title.toLowerCase().includes(search.trim().toLowerCase())));
@@ -150,9 +153,9 @@ function Index() {
       if (unassigned.length) lines.push(`${unassigned.length} group(s) skipped: no selected account can send there`);
       for (const [accountId, targetIds] of perAccount) {
         const sourceId = sourceChat ? dialogs.find(d => d.telegram_chat_id === sourceChat && d.account_id === accountId && d.access_status === 'accessible')?.id ?? '' : '';
-        if (sourceChat && !sourceId) { failures++; lines.push(`${label(accountId)}: this account cannot read the source group`); continue; }
+        if (sourceChat && !sourceId) { failures++; lines.push(`${label(accountId)}: this account cannot read the source chat, and Telegram lets an account forward only messages it can see`); continue; }
         try {
-          const task = await forwardApi.create({ ...draft, accountId, sourceId, idempotencyKey: `${draft.idempotencyKey}_${accountId}`, name: type === 'Text' ? msg.trim().slice(0,80) || 'Text forwarding' : 'Source message forwarding', targetIds, messageType: type === 'Text' ? 'Custom message' : 'Recent messages', message: type === 'Text' ? msg : '', media: type !== 'Text', messageLimit: type === 'Text' ? draft.messageLimit : Math.min(forwardApi.settings.messageLimit, Math.max(pickedIds.length, draft.messageLimit)), delay: forwardApi.settings.delay, repeat: type === 'Text' && !sourceChat && repeat, repeatEverySec: Math.max(repeatEvery, forwardApi.settings.delay) }, true);
+          const task = await forwardApi.create({ ...draft, accountId, sourceId, idempotencyKey: `${draft.idempotencyKey}_${accountId}`, name: !original ? msg.trim().slice(0,80) || 'Text forwarding' : 'Source message forwarding', targetIds, messageType: !original ? 'Custom message' : 'Recent messages', message: !original ? msg : '', media: original, messageLimit: !original ? draft.messageLimit : Math.min(forwardApi.settings.messageLimit, Math.max(pickedIds.length, draft.messageLimit)), delay: forwardApi.settings.delay, repeat: type === 'Text' && !sourceChat && repeat, repeatEverySec: Math.max(repeatEvery, forwardApi.settings.delay) }, true);
           lines.push(`${label(accountId)}: ${task.name} queued for ${targetIds.length} group(s)`);
         } catch (e) { failures++; lines.push(`${label(accountId)}: ${e instanceof Error ? e.message : 'Forwarding failed'}`); }
       }
@@ -243,7 +246,7 @@ function Index() {
         </div>
 
         <section className="space-y-3 border-y border-primary py-3">
-          <label className="block text-xs">Source Group<select aria-label="Forwarding source group" className="mt-1 w-full rounded-md border border-border bg-input p-2 text-sm" value={sourceChat} onChange={e => { setSourceChat(e.target.value); setDraft(d => ({ ...d, messageIds: '' })); }}><option value="">{type === 'Text' ? 'None — send my message to all selected groups' : 'Select source'}</option>{sources.map(g => <option key={g.chatId} value={g.chatId}>{g.title}</option>)}</select></label>
+          <label className="block text-xs">Source Chat<select aria-label="Forwarding source group" className="mt-1 w-full rounded-md border border-border bg-input p-2 text-sm" value={sourceChat} onChange={e => { setSourceChat(e.target.value); setDraft(d => ({ ...d, messageIds: '' })); }}><option value="">{type === 'Text' ? 'None — send my message to all selected groups' : 'Select source'}</option>{(['Groups', 'Channels', 'Bots', 'Private chats'] as const).map(section => { const rows = sources.filter(g => sourceSection(g.type) === section); return rows.length ? <optgroup key={section} label={`${section} (${rows.length})`}>{rows.map(g => <option key={g.chatId} value={g.chatId}>{g.title} · {g.accountIds.map(label).join(', ')}</option>)}</optgroup> : null; })}</select></label>
           <div className="space-y-2 text-xs">
             <p>Authorized Accounts ({order.length} of {accountRows.length} used for forwarding)</p>
             {accountApi.query.error && <p role="alert" className="break-words text-destructive">{accountApi.query.error.message}</p>}
@@ -269,9 +272,9 @@ function Index() {
             <Button variant="outline" size="sm" disabled={discoveryBusy || !scannable.length || scanning} onClick={() => void discoveryAction('sync')}>{scanning ? 'Scanning…' : 'Scan All Accounts'}</Button>
             <Button variant="outline" size="sm" disabled={discoveryBusy || !scanAccounts.length} onClick={() => void discoveryAction('save')}>Save Destinations</Button>
           </div>
-          {type !== 'Text' && sourceChat && (sourcePick ? <div className="space-y-2">
+          {sourceChat && (sourcePick ? <div className="space-y-2">
             <p className="text-xs font-semibold">Messages to Forward</p>
-            <MessagePicker accountId={sourcePick.account_id} sourceId={sourcePick.id} selected={pickedIds} onChange={ids => setDraft(d => ({ ...d, messageIds: ids.join(', ') }))} max={forwardApi.settings.messageLimit} />
+            <MessagePicker accountId={sourcePick.account_id} sourceId={sourcePick.id} selected={pickedIds} onChange={ids => setDraft(d => ({ ...d, messageIds: ids.join(', ') }))} max={forwardApi.settings.messageLimit} {...(type === 'Text' ? { emptyNote: 'No message chosen: your typed message is sent. Choose messages here to forward the originals instead.' } : {})} />
             <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={draft.asCopy} onChange={e => setDraft(d => ({ ...d, asCopy: e.target.checked }))} className="mt-0.5" /><span>Send as a copy without the original sender name<span className="block text-xs text-muted-foreground">Off: Telegram's own forward keeps the sender name, formatting, captions and media. Protected messages can be neither forwarded nor copied.</span></span></label>
           </div> : <p className="text-xs text-destructive">None of the selected accounts can read this source chat.</p>)}
         </section>
@@ -302,9 +305,9 @@ function Index() {
           {!visible.length && <p className="p-3 text-sm text-muted-foreground">{discovery.query.isPending ? 'Loading groups…' : groups.length ? 'No groups match this search or account filter' : 'No sendable groups found yet — scan your accounts'}</p>}
         </section>
 
-        {(() => { const why = !forwardApi.settings.enabled ? 'Forwarding is turned off right now' : limits.daily === 0 ? 'Your plan has no daily forwards left' : !accountRows.length ? 'Connect a Telegram account first' : !eligibleIds.length ? 'No eligible account: fix the reason shown under each account' : !order.length ? 'Select at least one account for forwarding' : type !== 'Text' && !sourceChat ? 'Select a Source Group first (needed for Photo/Video/File/Poll)' : groups.length === 0 ? 'No groups available for forwarding' : !selectedCount ? 'Select at least one group' : tooMany ? overLimit.map(([id, n]) => `${label(id)}: ${n} groups selected, limit ${maxGroups} (set by ${groupCap.source}). Unselect ${n - maxGroups}.`).join(' ') : type === 'Text' && !msg.trim() ? 'Write a message first' : ''; return why ? <p role="status" className="text-center text-sm text-destructive">{why}</p> : null; })()}
+        {(() => { const why = !forwardApi.settings.enabled ? 'Forwarding is turned off right now' : limits.daily === 0 ? 'Your plan has no daily forwards left' : !accountRows.length ? 'Connect a Telegram account first' : !eligibleIds.length ? 'No eligible account: fix the reason shown under each account' : !order.length ? 'Select at least one account for forwarding' : type !== 'Text' && !sourceChat ? 'Select a Source Chat first (needed for Photo/Video/File/Poll)' : groups.length === 0 ? 'No groups available for forwarding' : !selectedCount ? 'Select at least one group' : tooMany ? overLimit.map(([id, n]) => `${label(id)}: ${n} groups selected, limit ${maxGroups} (set by ${groupCap.source}). Unselect ${n - maxGroups}.`).join(' ') : !original && !msg.trim() ? 'Write a message or choose messages from a Source Chat' : ''; return why ? <p role="status" className="text-center text-sm text-destructive">{why}</p> : null; })()}
         {notice && <p role="status" aria-live="polite" aria-atomic="true" className="break-words text-center text-sm text-gold">{notice}</p>}
-        <Button aria-busy={starting} disabled={starting || !forwardApi.settings.enabled || limits.daily === 0 || !order.length || (type !== 'Text' && !sourceChat) || !selectedCount || tooMany || (type === 'Text' && !msg.trim())} onClick={() => void start()} className="btn-glow flex h-auto min-h-20 w-full items-center justify-center gap-3 rounded-full py-4">
+        <Button aria-busy={starting} disabled={starting || !forwardApi.settings.enabled || limits.daily === 0 || !order.length || (type !== 'Text' && !sourceChat) || !selectedCount || tooMany || (!original && !msg.trim())} onClick={() => void start()} className="btn-glow flex h-auto min-h-20 w-full items-center justify-center gap-3 rounded-full py-4">
           <Rocket className="size-8" />
           <span className="min-w-0 break-words text-left"><span className="block text-xl font-bold">{starting ? 'Submitting…' : contentAt(content, "Forward Button")?.text ?? "Start Mass Forward"}</span><span className="text-sm opacity-80">(Authorized Forwarding)</span></span>
         </Button>

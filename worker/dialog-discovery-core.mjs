@@ -32,7 +32,15 @@ export function sendPermission(entity, now = Date.now()) {
   if (banned(entity.defaultBannedRights, nowSec)) return { send_permission: 'denied', membership: 'member', send_reason: 'Only admins can send messages in this group' };
   return { send_permission: 'allowed', membership: 'member', send_reason: 'Member with permission to send messages' };
 }
+// Private chats and bot conversations are catalogued only as message sources; they are never destinations.
+export const PERSONAL_TYPES = ['private', 'bot'];
 export function discoveryChat(entity, chatId, now = Date.now()) {
+  if (entity?.className === 'User') {
+    if (entity.deleted) return null;
+    const name = entity.self ? 'Saved Messages' : [entity.firstName, entity.lastName].filter(Boolean).join(' ') || (entity.username ? `@${entity.username}` : chatId);
+    return { telegram_chat_id: chatId, title: String(name).slice(0, 120), username: entity.username ?? null, type: entity.bot ? 'bot' : 'private', access_status: 'accessible', member_count: null,
+      send_permission: 'denied', membership: 'private', send_reason: 'Private chats and bots are message sources only' };
+  }
   if (!entity || !['Chat', 'ChatForbidden', 'Channel', 'ChannelForbidden'].includes(entity.className)) return null;
   const inaccessible = entity.className.endsWith('Forbidden') || entity.left === true || entity.deactivated === true;
   return { telegram_chat_id: chatId, title: String(entity.title ?? chatId), username: entity.username ?? null,
@@ -40,5 +48,5 @@ export function discoveryChat(entity, chatId, now = Date.now()) {
     access_status: inaccessible ? 'inaccessible' : 'accessible', member_count: entity.participantsCount ?? null, ...sendPermission(entity, now) };
 }
 // Rows written before send permissions were recorded are rescanned once.
-export const DISCOVERY_SCHEMA = 3;
+export const DISCOVERY_SCHEMA = 4;
 export const maskPhone = phone => { const d = String(phone ?? '').replace(/\D/g, ''); return d.length < 6 ? '' : `+${d.slice(0, 2)}${'•'.repeat(Math.max(3, d.length - 4))}${d.slice(-2)}`; };

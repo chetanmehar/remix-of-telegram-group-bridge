@@ -11,7 +11,7 @@ export function telegramInitData(): string {
   return (window as TgWindow).Telegram?.WebApp?.initData ?? "";
 }
 
-const FIELD_LABELS: Record<string, string> = { targetIds: "Groups", sourceId: "Source group", accountId: "Account", message: "Message", delay: "Delay", messageIds: "Message IDs", name: "Name" };
+const FIELD_LABELS: Record<string, string> = { targetIds: "Groups", sourceId: "Source chat", accountId: "Account", message: "Message", delay: "Delay", messageIds: "Message IDs", name: "Name" };
 /** Turns a generic "Invalid input" reply into the first field problem the server reported. */
 export function errorText(error: string | undefined, details: unknown): string | undefined {
   const first = Array.isArray(details) ? (details[0] as { path?: unknown; message?: unknown } | undefined) : undefined;

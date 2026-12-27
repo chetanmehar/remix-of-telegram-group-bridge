@@ -3,10 +3,10 @@ import { apiFetch } from './api-client';
 import type { DiscoveryList } from './backend/dialog-discovery';
 
 export async function fetchOwnDiscovery() {
-  const first = await apiFetch<DiscoveryList>('/api/me/groups/discovery?limit=100');
+  const first = await apiFetch<DiscoveryList>('/api/me/groups/discovery?limit=100&sources=1');
   const items = [...first.items];
   for (let page = 2; page <= first.pages; page++) {
-    const part = await apiFetch<DiscoveryList>(`/api/me/groups/discovery?limit=100&page=${page}`);
+    const part = await apiFetch<DiscoveryList>(`/api/me/groups/discovery?limit=100&sources=1&page=${page}`);
     items.push(...part.items);
   }
   return { ...first, items };

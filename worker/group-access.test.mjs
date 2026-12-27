@@ -41,3 +41,16 @@ test("a Bot-verified channel is never a forwarding destination and keeps its sta
   assert.equal(await permittedChat(db, tg, 123, "-100"), null);
   assert.equal(updates.length, 0);
 });
+
+test('private chats and bots are sources only, and only for the user who connected the session', async () => {
+  const { ObjectId } = await import('mongodb'); const { Query } = await import('mingo');
+  const { permittedAccountDialog } = await import('./group-access.mjs'); const accountId = 'a'.repeat(24);
+  const rows = { users: [{ telegram_id: 123, account_status: 'active' }], user_authorizations: [{ user_id: 123, status: 'approved' }], forwarding_settings: [{ key: 'global', values: { allowChannels: true } }],
+    telegram_accounts: [{ _id: new ObjectId(accountId), user_id: 123, telegram_user_id: 123, connection_status: 'connected', enabled: true, forwarding_enabled: true }],
+    telegram_account_dialogs: [{ account_id: accountId, user_id: 123, telegram_chat_id: '777', type: 'bot', access_status: 'accessible', send_permission: 'allowed' }] };
+  const db = { collection: name => ({ findOne: async filter => rows[name]?.find(row => new Query(filter).test(row)) ?? null }) };
+  assert.ok(await permittedAccountDialog(db, 123, '777', accountId, true));
+  assert.equal(await permittedAccountDialog(db, 123, '777', accountId), null, 'never a destination, even if a row claimed send permission');
+  rows.telegram_account_dialogs[0].user_id = 456;
+  assert.equal(await permittedAccountDialog(db, 123, '777', accountId, true), null, 'another session owner\'s private chats stay closed');
+});

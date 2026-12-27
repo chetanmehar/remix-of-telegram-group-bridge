@@ -10,6 +10,6 @@ describe('account-specific discovery browser rules (test-only records)', () => {
     vi.mocked(apiFetch).mockResolvedValueOnce({ items: [row('1', 'a')], accounts: [], pages: 3 })
       .mockResolvedValueOnce({ items: [row('2', 'a')] }).mockResolvedValueOnce({ items: [row('3', 'a')] });
     expect((await fetchOwnDiscovery()).items.map(d => d.id)).toEqual(['1', '2', '3']);
-    expect(vi.mocked(apiFetch).mock.calls.map(c => c[0])).toEqual(['/api/me/groups/discovery?limit=100', '/api/me/groups/discovery?limit=100&page=2', '/api/me/groups/discovery?limit=100&page=3']);
+    expect(vi.mocked(apiFetch).mock.calls.map(c => c[0])).toEqual(['/api/me/groups/discovery?limit=100&sources=1', '/api/me/groups/discovery?limit=100&sources=1&page=2', '/api/me/groups/discovery?limit=100&sources=1&page=3']);
   });
 });

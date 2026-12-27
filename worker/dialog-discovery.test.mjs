@@ -42,7 +42,7 @@ function setup(count = 1, fetchPage) {
   const db = database(); let now = Date.now();
   db.store.users = [{ telegram_id: 321, account_status: 'active' }];
   db.store.user_authorizations = [{ user_id: 321, status: 'approved' }];
-  db.store.telegram_accounts = Array.from({ length: count }, (_, i) => ({ _id: new ObjectId(), user_id: 321, telegram_user_id: 800 + i, enabled: true, account_status: 'active', connection_status: 'connected', encrypted_session_reference: `test-session-${i}`, discovery_registered: true, discovery_schema: 3, discovery_requested_at: new Date(now) }));
+  db.store.telegram_accounts = Array.from({ length: count }, (_, i) => ({ _id: new ObjectId(), user_id: 321, telegram_user_id: 800 + i, enabled: true, account_status: 'active', connection_status: 'connected', encrypted_session_reference: `test-session-${i}`, discovery_registered: true, discovery_schema: 4, discovery_requested_at: new Date(now) }));
   const opened = []; const calls = [];
   const engine = dialogDiscoveryEngine(db, { workerId: 'test', clock: () => now, open: async a => { opened.push(a.telegram_user_id); return { accountId: String(a._id), disconnect: async () => {} }; }, fetchPage: async (c, cursor) => { calls.push({ accountId: c.accountId, cursor }); return fetchPage(c, cursor); } });
   return { db, engine, opened, calls, advance: ms => { now += ms; }, run: async n => { for (let i = 0; i < n; i++) { await engine.tick(); now += 2000; } } };
@@ -59,7 +59,11 @@ test('groups, supergroups and channels are classified from Telegram, forbidden c
   assert.equal(discoveryChat({ className: 'Channel', megagroup: true }, '-10012').type, 'supergroup');
   assert.equal(discoveryChat({ className: 'Channel' }, '-10012').type, 'channel');
   assert.equal(discoveryChat({ className: 'ChannelForbidden' }, '-10012').access_status, 'inaccessible');
-  assert.equal(discoveryChat({ className: 'User' }, '12'), null);
+  assert.equal(discoveryChat({ className: 'User', deleted: true }, '12'), null);
+  const person = discoveryChat({ className: 'User', firstName: 'Test', lastName: 'Person' }, '12');
+  assert.equal(person.type, 'private'); assert.equal(person.title, 'Test Person'); assert.equal(person.send_permission, 'denied');
+  assert.equal(discoveryChat({ className: 'User', bot: true, username: 'demo_bot' }, '13').type, 'bot');
+  assert.equal(discoveryChat({ className: 'User', self: true }, '14').title, 'Saved Messages');
 });
 test('two accounts paginate main/archive separately and keep duplicate chat IDs isolated', async () => {
   const s = setup(2, async (_c, cursor) => ({ rows: [row()], ended: cursor.folder === 1 || cursor.id === 5, cursor: { ...cursor, id: 5 } }));
@@ -196,4 +200,11 @@ test('send permission comes from Telegram rights; unknown rights are unverified,
   assert.equal(discoveryChat(sg(), '-100').send_permission, 'allowed');
   assert.equal(maskPhone('+919876543210'), '+91••••••••10');
   assert.equal(maskPhone(''), '');
+});
+test('a scan page keeps bots and private chats as sources and skips deleted users', async () => {
+  const { Api } = await import('teleproto'); const { fetchDialogPage } = await import('./dialog-discovery.mjs');
+  const users = [new Api.User({ id: 71n, accessHash: 5n, bot: true, firstName: 'Shop Bot', username: 'shop_bot' }), new Api.User({ id: 72n, accessHash: 6n, firstName: 'Test', lastName: 'Friend' }), new Api.User({ id: 73n, deleted: true })];
+  const dialogs = users.map(u => new Api.Dialog({ peer: new Api.PeerUser({ userId: u.id }), topMessage: 1 }));
+  const page = await fetchDialogPage({ invoke: async () => new Api.messages.Dialogs({ dialogs, chats: [], users, messages: [] }) }, { folder: 0, id: 0, date: 0, peer: null, excludePinned: false });
+  assert.deepEqual(page.rows.map(r => [r.type, r.title, r.input_peer.kind, r.send_permission]), [['bot', 'Shop Bot', 'user', 'denied'], ['private', 'Test Friend', 'user', 'denied']]);
 });

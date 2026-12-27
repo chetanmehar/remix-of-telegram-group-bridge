@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { providerFailure, telegramReason } from './forwarding-core.mjs';
+import { providerFailure, telegramReason, buttonNote } from './forwarding-core.mjs';
 const settings = { autoRetry: true, maxRetries: 3, stopOnError: false };
 test('each failed group keeps the exact Telegram error code with a plain explanation', () => {
   assert.equal(telegramReason('CHAT_WRITE_FORBIDDEN'), 'This account cannot write in this group (CHAT_WRITE_FORBIDDEN)');
@@ -12,4 +12,13 @@ test('each failed group keeps the exact Telegram error code with a plain explana
 test('FloodWait is waited out, never bypassed, and an uncertain submission is never resent', () => {
   assert.deepEqual(providerFailure({ seconds: 42 }, false, 1, settings).waitMs, 42000);
   assert.equal(providerFailure({ errorMessage: 'TIMEOUT' }, true, 1, settings).status, 'unknown');
+});
+
+test('the button report comes from the message Telegram returned, never from an assumption', () => {
+  const source = { replyMarkup: { rows: [{ buttons: [{}] }] } };
+  assert.equal(buttonNote({ message: 'plain' }, { updates: [] }, [9]), '');
+  assert.equal(buttonNote(source, { updates: [{ message: { id: 9, replyMarkup: { rows: [{ buttons: [{}] }] } } }] }, [9]), 'Inline buttons kept');
+  assert.match(buttonNote(source, { updates: [{ message: { id: 9 } }] }, [9]), /Telegram removed the inline buttons from this forward/);
+  assert.match(buttonNote(source, { updates: [{ message: { id: 9 } }] }, [9], true), /copy/);
+  assert.match(buttonNote(source, { updates: [{ id: 9 }] }, [9]), /did not report/);
 });

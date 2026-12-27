@@ -9,7 +9,7 @@ export function messagePreview(m) {
   const buttons = (m.replyMarkup?.rows ?? []).flatMap(r => r.buttons ?? []);
   const forwardable = !m.noforwards;
   return { id: m.id, date: Number.isFinite(m.date) ? new Date(m.date * 1000).toISOString() : null, text: String(m.message ?? '').slice(0, 200), kind: kindOf(m), album: Boolean(m.groupedId),
-    buttons: buttons.length, urlButtons: buttons.filter(b => b.className === 'KeyboardButtonUrl').length, forwardable,
+    buttons: buttons.length, buttonLabels: buttons.slice(0, 8).map(b => ({ text: String(b.text ?? '').slice(0, 40), kind: b.className === 'KeyboardButtonUrl' ? 'link' : b.className === 'KeyboardButtonCallback' ? 'callback' : 'other' })), urlButtons: buttons.filter(b => b.className === 'KeyboardButtonUrl').length, forwardable,
     reason: forwardable ? '' : 'Protected by the chat: Telegram blocks forwarding and copying this message' };
 }
 export function previewError(error) {

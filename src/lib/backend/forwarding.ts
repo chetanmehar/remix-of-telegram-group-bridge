@@ -55,5 +55,5 @@ export function groupLimitFor(ownerLimit: number, userLimit: number, userSource 
 }
 export const destinationTypes = (allowChannels: boolean) => allowChannels ? ['group', 'supergroup', 'channel'] : ['group', 'supergroup'];
 // Safe preview of a Telegram message the user may forward. Text is a short excerpt; nothing here authorizes sending.
-export type MessagePreview = { id: number; date: string | null; text: string; kind: string; album: boolean; buttons: number; urlButtons: number; forwardable: boolean; reason: string };
+export type MessagePreview = { id: number; date: string | null; text: string; kind: string; album: boolean; buttons: number; buttonLabels?: { text: string; kind: string }[]; urlButtons: number; forwardable: boolean; reason: string };
 export const messagePreviewRequest = z.object({ accountId: id, sourceId: id, beforeId: z.number().int().positive().max(2147483647).optional() }).strict();

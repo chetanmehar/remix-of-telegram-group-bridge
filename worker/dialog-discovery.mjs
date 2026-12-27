@@ -38,11 +38,15 @@ export async function fetchDialogPage(client, cursor) {
     if (d.className !== 'Dialog') throw new Error('UNSUPPORTED_DIALOG_TYPE');
     last = d;
     const id = utils.getPeerId(d.peer);
-    if (d.peer.className === 'PeerUser') continue;
     const entity = entities.get(id);
     const row = discoveryChat(entity, id);
-    if (!row) throw new Error('DIALOG_ENTITY_MISSING');
-    if (row.access_status === 'accessible') row.input_peer = storedPeer(utils.getInputPeer(entity));
+    const personal = d.peer.className === 'PeerUser';
+    // A private chat Telegram returns without a usable user record (deleted, or no access hash) is skipped, never guessed.
+    if (!row) { if (personal) continue; throw new Error('DIALOG_ENTITY_MISSING'); }
+    if (row.access_status === 'accessible') {
+      try { row.input_peer = storedPeer(utils.getInputPeer(entity, false)); }
+      catch (error) { if (personal) continue; throw error; }
+    }
     rows.push(row);
   }
   // Empty page/non-slice response is Telegram's end evidence. A short slice alone is NOT enough.
@@ -53,7 +57,9 @@ export async function fetchDialogPage(client, cursor) {
   }
   const id = utils.getPeerId(last.peer);
   const entity = entities.get(id);
-  const peer = storedPeer(entity ? utils.getInputPeer(entity) : await client.getInputEntity(last.peer));
+  let known = null;
+  try { known = entity ? utils.getInputPeer(entity, false) : null; } catch { known = null; }
+  const peer = storedPeer(known ?? await client.getInputEntity(last.peer));
   const message = result.messages.find(m => m.id === last.topMessage && m.peerId && utils.getPeerId(m.peerId) === id);
   const next = { folder: cursor.folder, id: last.topMessage, date: message?.date ?? 0, peer, excludePinned: true };
   if (cursor.excludePinned && next.id === cursor.id && JSON.stringify(next.peer) === JSON.stringify(cursor.peer)) throw new Error('PAGINATION_STALLED');

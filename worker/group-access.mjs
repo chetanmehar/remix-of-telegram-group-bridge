@@ -46,6 +46,8 @@ export async function permittedAccountDialog(db, userId, chatId, accountId, sour
   const allowChannels = source ? false : (await db.collection('forwarding_settings').findOne({ key: 'global' }))?.values?.allowChannels === true;
   const dialog = await db.collection('telegram_account_dialogs').findOne({ account_id: accountId, telegram_chat_id: chatId, access_status: 'accessible', ...(source ? {} : { send_permission: 'allowed', type: { $in: allowChannels ? ['group', 'supergroup', 'channel'] : ['group', 'supergroup'] } }) });
   if (!dialog) return null;
+  // Private chats and bot conversations are sources only, and only for the user who connected the session.
+  if (['private', 'bot'].includes(dialog.type) && (!source || dialog.user_id !== userId)) return null;
   const restriction = await db.collection('groups').findOne({ user_id: userId, telegram_chat_id: chatId });
   if (restriction && (!restriction.is_active || !restriction.access_enabled || restriction.user_removed || !(source ? restriction.permissions?.source : restriction.permissions?.forwarding && restriction.permissions?.target))) return null;
   return { ...dialog, delay_sec: restriction?.delay_sec ?? 0 };
