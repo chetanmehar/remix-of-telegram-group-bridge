@@ -42,7 +42,7 @@ function setup(count = 1, fetchPage) {
   const db = database(); let now = Date.now();
   db.store.users = [{ telegram_id: 321, account_status: 'active' }];
   db.store.user_authorizations = [{ user_id: 321, status: 'approved' }];
-  db.store.telegram_accounts = Array.from({ length: count }, (_, i) => ({ _id: new ObjectId(), user_id: 321, telegram_user_id: 800 + i, enabled: true, account_status: 'active', connection_status: 'connected', encrypted_session_reference: `test-session-${i}`, discovery_registered: true, discovery_schema: 4, discovery_requested_at: new Date(now) }));
+  db.store.telegram_accounts = Array.from({ length: count }, (_, i) => ({ _id: new ObjectId(), user_id: 321, telegram_user_id: 800 + i, enabled: true, account_status: 'active', connection_status: 'connected', encrypted_session_reference: `test-session-${i}`, discovery_registered: true, discovery_schema: 5, discovery_requested_at: new Date(now) }));
   const opened = []; const calls = [];
   const engine = dialogDiscoveryEngine(db, { workerId: 'test', clock: () => now, open: async a => { opened.push(a.telegram_user_id); return { accountId: String(a._id), disconnect: async () => {} }; }, fetchPage: async (c, cursor) => { calls.push({ accountId: c.accountId, cursor }); return fetchPage(c, cursor); } });
   return { db, engine, opened, calls, advance: ms => { now += ms; }, run: async n => { for (let i = 0; i < n; i++) { await engine.tick(); now += 2000; } } };
@@ -200,6 +200,24 @@ test('send permission comes from Telegram rights; unknown rights are unverified,
   assert.equal(discoveryChat(sg(), '-100').send_permission, 'allowed');
   assert.equal(maskPhone('+919876543210'), '+91••••••••10');
   assert.equal(maskPhone(''), '');
+});
+test('owner/admin role comes only from Telegram fields and is never guessed', async () => {
+  const { ownerRole, discoveryChat } = await import('./dialog-discovery-core.mjs');
+  const ch = (e = {}) => ({ className: 'Channel', ...e });
+  assert.equal(ownerRole(ch({ creator: true })), 'owner');
+  assert.equal(ownerRole(ch({ megagroup: true, adminRights: { postMessages: false } })), 'admin');
+  assert.equal(ownerRole({ className: 'Chat', adminRights: {} }), 'admin');
+  assert.equal(ownerRole({ className: 'Chat', creator: true }), 'owner');
+  assert.equal(ownerRole(ch({ megagroup: true })), 'member', 'a joined supergroup is not owned');
+  assert.equal(ownerRole(ch({ min: true })), 'unverified', 'partial data is not labelled');
+  assert.equal(ownerRole(ch({ creator: true, left: true })), 'member');
+  assert.equal(ownerRole({ className: 'ChannelForbidden' }), 'member');
+  assert.equal(ownerRole(undefined), 'unverified');
+  assert.equal(ownerRole({ className: 'User', bot: true, botCanEdit: true }), 'owner');
+  assert.equal(ownerRole({ className: 'User', bot: true }), 'member', 'a bot the account only chatted with is not owned');
+  assert.equal(ownerRole({ className: 'User', bot: true, min: true }), 'unverified');
+  assert.equal(discoveryChat(ch({ creator: true, title: 'Mine' }), '-1001').owner_role, 'owner');
+  assert.equal(discoveryChat({ className: 'User', bot: true, botCanEdit: true, firstName: 'B' }, '7').owner_role, 'owner');
 });
 test('a scan page keeps bots and private chats as sources and skips deleted users', async () => {
   const { Api } = await import('teleproto'); const { fetchDialogPage } = await import('./dialog-discovery.mjs');

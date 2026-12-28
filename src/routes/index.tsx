@@ -89,7 +89,7 @@ function Index() {
   const sources = unifySources(dialogs);
   // The picked source is one account's own row of a chat; that exact account reads its history and forwards from it.
   const [sourceId, setSourceId] = useState('');
-  const sourceRow = sources.find(s => s.id === sourceId);
+  const sourceRow = sources.find(s => s.id === sourceId && s.role !== 'unverified');
   const sourceChat = sourceRow?.chatId ?? '';
   const groups = allGroups.filter(g => g.chatId !== sourceChat);
   const sourcePick = sourceRow && order.includes(sourceRow.accountId) ? sourceRow : undefined;

@@ -32,21 +32,31 @@ export function sendPermission(entity, now = Date.now()) {
   if (banned(entity.defaultBannedRights, nowSec)) return { send_permission: 'denied', membership: 'member', send_reason: 'Only admins can send messages in this group' };
   return { send_permission: 'allowed', membership: 'member', send_reason: 'Member with permission to send messages' };
 }
+// Who the scanning account is in this chat, from Telegram's own fields only: 'owner' (creator flag, or a bot Telegram lets the account edit because it owns it),
+// 'admin' (admin rights present), 'member' (joined or merely chatted with) or 'unverified' (Telegram returned partial data). Never guessed.
+export function ownerRole(entity) {
+  if (!entity) return 'unverified';
+  if (entity.className === 'User') return !entity.bot ? 'member' : entity.min ? 'unverified' : entity.botCanEdit === true ? 'owner' : 'member';
+  if (entity.className === 'ChatForbidden' || entity.className === 'ChannelForbidden' || entity.left || entity.deactivated || entity.kicked) return 'member';
+  if (entity.creator === true) return 'owner';
+  if (entity.adminRights) return 'admin';
+  return entity.min ? 'unverified' : 'member';
+}
 // Private chats and bot conversations are catalogued only as message sources; they are never destinations.
 export const PERSONAL_TYPES = ['private', 'bot'];
 export function discoveryChat(entity, chatId, now = Date.now()) {
   if (entity?.className === 'User') {
     if (entity.deleted) return null;
     const name = entity.self ? 'Saved Messages' : [entity.firstName, entity.lastName].filter(Boolean).join(' ') || (entity.username ? `@${entity.username}` : chatId);
-    return { telegram_chat_id: chatId, title: String(name).slice(0, 120), username: entity.username ?? null, type: entity.bot ? 'bot' : 'private', access_status: 'accessible', member_count: null,
+    return { telegram_chat_id: chatId, title: String(name).slice(0, 120), username: entity.username ?? null, type: entity.bot ? 'bot' : 'private', access_status: 'accessible', member_count: null, owner_role: ownerRole(entity),
       send_permission: 'denied', membership: 'private', send_reason: 'Private chats and bots are message sources only' };
   }
   if (!entity || !['Chat', 'ChatForbidden', 'Channel', 'ChannelForbidden'].includes(entity.className)) return null;
   const inaccessible = entity.className.endsWith('Forbidden') || entity.left === true || entity.deactivated === true;
   return { telegram_chat_id: chatId, title: String(entity.title ?? chatId), username: entity.username ?? null,
     type: entity.className.startsWith('Chat') ? 'group' : entity.megagroup || entity.gigagroup ? 'supergroup' : 'channel',
-    access_status: inaccessible ? 'inaccessible' : 'accessible', member_count: entity.participantsCount ?? null, ...sendPermission(entity, now) };
+    access_status: inaccessible ? 'inaccessible' : 'accessible', member_count: entity.participantsCount ?? null, owner_role: ownerRole(entity), ...sendPermission(entity, now) };
 }
-// Rows written before send permissions were recorded are rescanned once.
-export const DISCOVERY_SCHEMA = 4;
+// Rows written before send permissions or the owner/admin role were recorded are rescanned once.
+export const DISCOVERY_SCHEMA = 5;
 export const maskPhone = phone => { const d = String(phone ?? '').replace(/\D/g, ''); return d.length < 6 ? '' : `+${d.slice(0, 2)}${'•'.repeat(Math.max(3, d.length - 4))}${d.slice(-2)}`; };

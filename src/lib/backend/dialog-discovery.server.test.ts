@@ -29,7 +29,7 @@ describe('account discovery security and queue contracts (not live MongoDB/Teleg
     expect(calls.find(c => c.name === 'telegram_account_dialogs' && c.op === 'find')?.args[0]).toEqual({ account_id: { $in: [id] }, type: { $nin: ['private', 'bot'] }, access_status: 'accessible' });
   });
   it('marks source chats on every account the viewer connected, never on an assigned account, and never lists private chats', async () => {
-    const d = (title: string, type: string, user = 321) => ({ _id: new ObjectId(), account_id: id, user_id: user, telegram_chat_id: title, title, type, access_status: 'accessible' });
+    const d = (title: string, type: string, user = 321) => ({ _id: new ObjectId(), account_id: id, user_id: user, telegram_chat_id: title, title, type, access_status: 'accessible', owner_role: 'owner' });
     const rows = [d('Own bot', 'bot'), d('Own private', 'private'), d('Own channel', 'channel'), d('Own group', 'supergroup')];
     const sources = async (account?: Record<string, unknown>, who = actor, admin = false, query: unknown = { sources: '1' }) => (await listDiscovery(database(account, null, rows).db, who, query, admin)).items.filter(i => i.source).map(i => i.title).sort();
     const own = { _id: id, user_id: 321, telegram_user_id: 321, label: 'Own', connection_status: 'connected', account_status: 'active', enabled: true };
@@ -47,11 +47,25 @@ describe('account discovery security and queue contracts (not live MongoDB/Teleg
     // The Owner's admin view never exposes anyone's source chats.
     expect(await sources(assigned, { tgId: 1000000001, isOwner: true }, true)).toEqual([]);
   });
+  it('offers as sources only chats the account owns or administers, with the verified role, and never labels an unverified chat', async () => {
+    const d = (title: string, type: string, owner_role?: string) => ({ _id: new ObjectId(), account_id: id, user_id: 321, telegram_chat_id: title, title, type, access_status: 'accessible', ...(owner_role ? { owner_role } : {}) });
+    const rows = [d('Created group', 'supergroup', 'owner'), d('Admin channel', 'channel', 'admin'), d('Joined group', 'supergroup', 'member'), d('Joined channel', 'channel', 'member'), d('Old row group', 'group'), d('Partial channel', 'channel', 'unverified'), d('My bot', 'bot', 'owner'), d('Some bot', 'bot', 'member'), d('Old row bot', 'bot')];
+    const own = { _id: id, user_id: 321, telegram_user_id: 321, label: 'Own', connection_status: 'connected', account_status: 'active', enabled: true };
+    const r = await listDiscovery(database(own, null, rows).db, actor, { sources: '1' });
+    const by = (t: string) => r.items.find(i => i.title === t);
+    expect(r.items.filter(i => i.source).map(i => [i.title, i.owner_role]).sort()).toEqual([['Admin channel', 'admin'], ['Created group', 'owner'], ['My bot', 'owner']]);
+    expect(r.items.filter(i => i.source_unverified).map(i => i.title).sort()).toEqual(['Old row bot', 'Old row group', 'Partial channel']);
+    expect(r.items.filter(i => i.source_unverified).every(i => i.owner_role === 'unverified' && !i.source)).toBe(true);
+    // Merely joined chats are never sources; a bot the account only chatted with is not listed at all.
+    expect(by('Joined group')).toMatchObject({ source: false, source_unverified: false, owner_role: 'member' });
+    expect(by('Joined channel')).toMatchObject({ source: false, source_unverified: false });
+    expect(by('Some bot')).toBeUndefined();
+  });
   it('two users (one the Owner) with two connected accounts each see only their own accounts\' source chats', async () => {
     const owner = { tgId: 1000000001, isOwner: true }, user = { tgId: 555, isOwner: false };
     const o1 = id, o2 = 'b'.repeat(24), u1 = 'c'.repeat(24), u2 = 'd'.repeat(24);
     const acc = (_id: string, by: number, tg: number, label: string, extra: Record<string, unknown> = {}) => ({ _id, user_id: by, telegram_user_id: tg, label, phone_masked: `+91•••${tg % 1000}`, connection_status: 'connected', account_status: 'active', enabled: true, ...extra });
-    const d = (title: string, type: string, account_id: string, by: number) => ({ _id: new ObjectId(), account_id, user_id: by, telegram_chat_id: title, title, type, access_status: 'accessible' });
+    const d = (title: string, type: string, account_id: string, by: number) => ({ _id: new ObjectId(), account_id, user_id: by, telegram_chat_id: title, title, type, access_status: 'accessible', owner_role: 'owner' });
     const all = [acc(o1, 1000000001, 1000000001, 'Owner Main'), acc(o2, 1000000001, 777, 'Owner Second'), acc(u1, 555, 555, 'User Main'), acc(u2, 555, 888, 'User Second')];
     const rows = [d('O1 group', 'supergroup', o1, 1000000001), d('O1 bot', 'bot', o1, 1000000001), d('O2 channel', 'channel', o2, 1000000001), d('O2 bot', 'bot', o2, 1000000001), d('U1 group', 'group', u1, 555), d('U1 bot', 'bot', u1, 555), d('U2 channel', 'channel', u2, 555), d('U2 bot', 'bot', u2, 555)];
     const run = async (who: typeof owner, accounts = all) => { const r = await listDiscovery(database(accounts, null, rows).db, who, { sources: '1' }); return { titles: r.items.map(i => i.title).sort(), sources: r.items.filter(i => i.source).map(i => `${i.title}@${i.account_id}`).sort(), accounts: r.accounts.map(a => [a.label, a.phone_masked, a.source]), state: r.source_account?.state, message: r.source_account?.message ?? '' }; };

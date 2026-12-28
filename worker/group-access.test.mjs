@@ -46,7 +46,7 @@ test('source chats are read through any account the task owner connected, never 
   const { ObjectId } = await import('mongodb'); const { Query } = await import('mingo');
   const { permittedAccountDialog } = await import('./group-access.mjs'); const accountId = 'a'.repeat(24);
   const account = { _id: new ObjectId(accountId), user_id: 123, telegram_user_id: 123, connection_status: 'connected', enabled: true, forwarding_enabled: true };
-  const dialog = { account_id: accountId, user_id: 123, telegram_chat_id: '-100111', type: 'supergroup', access_status: 'accessible', send_permission: 'unverified' };
+  const dialog = { account_id: accountId, user_id: 123, telegram_chat_id: '-100111', type: 'supergroup', access_status: 'accessible', send_permission: 'unverified', owner_role: 'admin' };
   const rows = { users: [{ telegram_id: 123, account_status: 'active' }, { telegram_id: 456, account_status: 'active' }], user_authorizations: [{ user_id: 123, status: 'approved' }, { user_id: 456, status: 'approved' }], telegram_accounts: [account], telegram_account_dialogs: [dialog] };
   const db = { collection: name => ({ findOne: async filter => rows[name]?.find(row => new Query(filter).test(row)) ?? null }) };
   assert.ok(await permittedAccountDialog(db, 123, '-100111', accountId, true), 'own account: reading a source does not need send rights');
@@ -65,7 +65,7 @@ test('two users with two connected accounts each: source chats stay completely i
   const { permittedAccountDialog } = await import('./group-access.mjs');
   const ids = { a1: '1'.repeat(24), a2: '2'.repeat(24), b1: '3'.repeat(24), b2: '4'.repeat(24) };
   const acc = (id, user, tg) => ({ _id: new ObjectId(id), user_id: user, telegram_user_id: tg, connection_status: 'connected', enabled: true, forwarding_enabled: true });
-  const dlg = (id, user, chat, type) => ({ account_id: id, user_id: user, telegram_chat_id: chat, type, access_status: 'accessible', send_permission: 'allowed' });
+  const dlg = (id, user, chat, type) => ({ account_id: id, user_id: user, telegram_chat_id: chat, type, access_status: 'accessible', send_permission: 'allowed', owner_role: 'owner' });
   const rows = { users: [{ telegram_id: 100, account_status: 'active' }, { telegram_id: 200, account_status: 'active' }], user_authorizations: [{ user_id: 100, status: 'approved' }, { user_id: 200, status: 'approved' }],
     telegram_accounts: [acc(ids.a1, 100, 100), acc(ids.a2, 100, 101), acc(ids.b1, 200, 200), acc(ids.b2, 200, 201)],
     telegram_account_dialogs: [dlg(ids.a1, 100, '-1', 'supergroup'), dlg(ids.a2, 100, '-2', 'channel'), dlg(ids.a2, 100, '77', 'bot'), dlg(ids.b1, 200, '-3', 'group'), dlg(ids.b2, 200, '-4', 'channel'), dlg(ids.b2, 200, '77', 'bot')] };
@@ -81,12 +81,26 @@ test('two users with two connected accounts each: source chats stay completely i
   assert.equal(await permittedAccountDialog(db, 100, '-4', ids.a2, true), null);
 });
 
+test('a source chat must be owned or administered by the reading account; joined-only and unverified chats are refused', async () => {
+  const { ObjectId } = await import('mongodb'); const { Query } = await import('mingo');
+  const { permittedAccountDialog } = await import('./group-access.mjs'); const accountId = 'a'.repeat(24);
+  const dialog = { account_id: accountId, user_id: 123, telegram_chat_id: '-100111', type: 'supergroup', access_status: 'accessible', send_permission: 'allowed' };
+  const rows = { users: [{ telegram_id: 123, account_status: 'active' }], user_authorizations: [{ user_id: 123, status: 'approved' }],
+    telegram_accounts: [{ _id: new ObjectId(accountId), user_id: 123, telegram_user_id: 123, connection_status: 'connected', enabled: true, forwarding_enabled: true }], telegram_account_dialogs: [dialog] };
+  const db = { collection: name => ({ findOne: async filter => rows[name]?.find(row => new Query(filter).test(row)) ?? null }) };
+  assert.equal(await permittedAccountDialog(db, 123, '-100111', accountId, true), null, 'a row scanned before roles were recorded is not a source');
+  for (const role of ['member', 'unverified']) for (const type of ['group', 'supergroup', 'channel', 'bot']) { Object.assign(dialog, { owner_role: role, type }); assert.equal(await permittedAccountDialog(db, 123, '-100111', accountId, true), null, `${role} ${type}`); }
+  for (const role of ['owner', 'admin']) for (const type of ['group', 'supergroup', 'channel']) { Object.assign(dialog, { owner_role: role, type }); assert.ok(await permittedAccountDialog(db, 123, '-100111', accountId, true), `${role} ${type}`); }
+  Object.assign(dialog, { owner_role: 'member', type: 'supergroup' });
+  assert.ok(await permittedAccountDialog(db, 123, '-100111', accountId), 'destinations are unchanged: a member with send permission can still receive');
+});
+
 test('bot conversations are sources only, and only for the user who connected the session', async () => {
   const { ObjectId } = await import('mongodb'); const { Query } = await import('mingo');
   const { permittedAccountDialog } = await import('./group-access.mjs'); const accountId = 'a'.repeat(24);
   const rows = { users: [{ telegram_id: 123, account_status: 'active' }], user_authorizations: [{ user_id: 123, status: 'approved' }], forwarding_settings: [{ key: 'global', values: { allowChannels: true } }],
     telegram_accounts: [{ _id: new ObjectId(accountId), user_id: 123, telegram_user_id: 123, connection_status: 'connected', enabled: true, forwarding_enabled: true }],
-    telegram_account_dialogs: [{ account_id: accountId, user_id: 123, telegram_chat_id: '777', type: 'bot', access_status: 'accessible', send_permission: 'allowed' }] };
+    telegram_account_dialogs: [{ account_id: accountId, user_id: 123, telegram_chat_id: '777', type: 'bot', access_status: 'accessible', send_permission: 'allowed', owner_role: 'owner' }] };
   const db = { collection: name => ({ findOne: async filter => rows[name]?.find(row => new Query(filter).test(row)) ?? null }) };
   assert.ok(await permittedAccountDialog(db, 123, '777', accountId, true));
   assert.equal(await permittedAccountDialog(db, 123, '777', accountId), null, 'never a destination, even if a row claimed send permission');

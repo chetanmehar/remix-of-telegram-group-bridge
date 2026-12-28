@@ -9,7 +9,7 @@ function database(auth = 'approved', accountOwner = 5, identity = 5) {
     users: [{ _id: new ObjectId(), telegram_id: 5, account_status: 'active' }, { _id: new ObjectId(), telegram_id: 6, account_status: 'active' }],
     user_authorizations: [{ user_id: 5, status: auth }, { user_id: 6, status: 'approved' }],
     telegram_accounts: [{ _id: new ObjectId(accountId), user_id: accountOwner, telegram_user_id: identity, assigned_user_id: null, account_status: 'active', connection_status: 'connected', enabled: true, forwarding_enabled: true }],
-    telegram_account_dialogs: [{ _id: new ObjectId(dialogId), account_id: accountId, telegram_chat_id: '-1001', title: 'Source', type: 'supergroup', user_id: 5, access_status: 'accessible' }],
+    telegram_account_dialogs: [{ _id: new ObjectId(dialogId), account_id: accountId, telegram_chat_id: '-1001', title: 'Source', type: 'supergroup', user_id: 5, access_status: 'accessible', owner_role: 'admin' }],
     telegram_message_previews: [],
   };
   const db = { collection: (name: string) => { const col = data[name] ??= []; return {
@@ -43,6 +43,10 @@ describe('Telegram message import requests', () => {
     expect((await requestMessagePreview(own.db, { tgId: 5, isOwner: false }, input)).status).toBe('queued');
     const other = database(); other.data['telegram_account_dialogs']![0]!['type'] = 'bot'; other.data['telegram_account_dialogs']![0]!['user_id'] = 6;
     await expect(requestMessagePreview(other.db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 });
+  });
+  it('reads only chats the account owns or administers, never one it merely joined or whose role is unverified', async () => {
+    for (const role of ['owner', 'admin']) { const d = database(); d.data['telegram_account_dialogs']![0]!['owner_role'] = role; await expect(requestMessagePreview(d.db, { tgId: 5, isOwner: false }, input)).resolves.toMatchObject({ status: 'queued' }); }
+    for (const role of ['member', 'unverified', undefined]) { const d = database(); d.data['telegram_account_dialogs']![0]!['owner_role'] = role; await expect(requestMessagePreview(d.db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403, message: expect.stringMatching(/owns or administers/) }); }
   });
   it('never reads a private chat', async () => { const d = database(); d.data['telegram_account_dialogs']![0]!['type'] = 'private'; await expect(requestMessagePreview(d.db, { tgId: 5, isOwner: false }, input)).rejects.toMatchObject({ status: 403 }); });
   it('refuses a chat the account cannot read', async () => { await expect(requestMessagePreview(database().db, { tgId: 5, isOwner: false }, { accountId, sourceId: 'e'.repeat(24) })).rejects.toMatchObject({ status: 403 }); });

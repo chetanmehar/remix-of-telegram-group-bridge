@@ -98,3 +98,7 @@ Steps 1–17 remain intact. No Step 19 work.
 - [x] Continue after isolated destination failures; test 100-group selection and finite repeat limits.
 - [x] Add finite repeat count to existing repeat and schedule controls; verify Worker persistence and checks.
 - [ ] Real inline-button delivery to a few authorized groups: blocked by missing MongoDB and MTProto credentials and Koyeb access; no live delivery claim.
+
+## Owned and admin-managed source chats (28 Dec)
+- [x] Scan records each chat's Telegram-verified role (owner / admin / member / unverified); Source Chat offers only owned or administered groups, channels and owned bots per account, shows unverified ones as unpickable, hides joined-only chats; server, message loading, task creation and Worker enforce it; tests + desktop and phone checks with stand-in data.
+- [ ] Real Telegram check after the Worker deploys (needs the deployed Koyeb Worker and the Owner's accounts): rescan, confirm Owner/Admin labels, forward one button message to 2 test groups.

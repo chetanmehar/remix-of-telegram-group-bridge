@@ -21,18 +21,20 @@ export function unifyGroups(items: DiscoveredDialog[], allowChannels = false): U
 }
 
 /** One source chat as seen by one account: `id` is that account's own row, so history and forwarding always use exactly this account. */
-export type SourceChat = { id: string; chatId: string; accountId: string; title: string; type: string; members: number | null; username: string | null };
+export type SourceChat = { id: string; chatId: string; accountId: string; title: string; type: string; members: number | null; username: string | null; role: 'owner' | 'admin' | 'unverified' };
 export const SOURCE_KINDS = ['Groups', 'Channels', 'Bots'] as const;
 export type SourceKind = typeof SOURCE_KINDS[number];
 export const sourceKind = (type: string): SourceKind => type === 'channel' ? 'Channels' : type === 'bot' ? 'Bots' : 'Groups';
-/** Chats usable as a forwarding source: only rows the server marked as belonging to an account the viewer connected themselves, kept apart per account. */
+/** Chats offered as a forwarding source: rows the server marked as owned or administered by an account the viewer connected themselves, kept apart per account.
+ * Rows whose role Telegram has not verified are listed as 'unverified' and cannot be picked; merely joined chats never appear. */
 export function unifySources(items: DiscoveredDialog[]): SourceChat[] {
   const seen = new Set<string>();
   const out: SourceChat[] = [];
   for (const d of items) {
-    if (d.access_status !== 'accessible' || d.source !== true || seen.has(d.id)) continue;
+    const role = d.source === true && (d.owner_role === 'owner' || d.owner_role === 'admin') ? d.owner_role : d.source_unverified === true ? 'unverified' as const : null;
+    if (d.access_status !== 'accessible' || !role || seen.has(d.id)) continue;
     seen.add(d.id);
-    out.push({ id: d.id, chatId: d.telegram_chat_id, accountId: d.account_id, title: d.title, type: d.type, members: d.member_count, username: d.username });
+    out.push({ id: d.id, chatId: d.telegram_chat_id, accountId: d.account_id, title: d.title, type: d.type, members: d.member_count, username: d.username, role });
   }
   return out.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
 }

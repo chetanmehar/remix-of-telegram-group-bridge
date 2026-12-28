@@ -6,7 +6,7 @@ import { accountScope } from './accounts';
 import { oid } from './crud.server';
 import { destinationTypes } from './forwarding';
 import { getForwardingSettings } from './forwarding.server';
-import { SOURCE_TYPES, ownSourceAccount } from '../../../worker/forwarding-core.mjs';
+import { SOURCE_TYPES, sourceDialog, ownSourceAccount } from '../../../worker/forwarding-core.mjs';
 type Actor = { tgId: number; isOwner: boolean };
 // Every account the user connected belongs to that user record; Owner-wide scope only on the admin route.
 const scope = (a: Actor, admin = false) => admin && a.isOwner ? {} : accountScope({ ...a, isOwner: false });
@@ -40,18 +40,22 @@ export async function listDiscovery(db: Db, actor: Actor, input: unknown, admin 
   const sourceAccount = !q.sources || admin ? null : usable.length ? { state: 'ready' as const, label: names(usable), message: '' }
     : own.length ? { state: 'unavailable' as const, label: names(own), message: `None of the Telegram accounts you connected (${names(own)}) is connected and authorized right now. Reconnect and enable one in Accounts; accounts of other users are never used for source chats.` }
     : { state: 'missing' as const, label: '', message: 'You have not connected a Telegram account yet. Connect one in Accounts; chats of accounts connected by other users are never shown here.' };
-  const isSource = (d: Document) => ownIds.includes(String(d['account_id'])) && d['user_id'] === actor.tgId && SOURCE_TYPES.includes(String(d['type']));
-  // Bot conversations are listed only as such a source; private chats are never listed.
-  const personal = ownIds.length ? { $or: [{ type: { $nin: personalTypes } }, { type: 'bot', user_id: actor.tgId, account_id: { $in: ownIds } }] } : { type: { $nin: personalTypes } };
+  const role = (d: Document) => { const r = String(d['owner_role'] ?? 'unverified'); return r === 'owner' || r === 'admin' || r === 'member' ? r : 'unverified' as const; };
+  const ownRow = (d: Document) => ownIds.includes(String(d['account_id'])) && d['user_id'] === actor.tgId && SOURCE_TYPES.includes(String(d['type']));
+  // A source chat is one the account owns or administers, by the scan's Telegram-verified role. Merely joined chats are not sources;
+  // rows whose role Telegram has not verified are reported as such and stay unselectable.
+  const isSource = (d: Document) => ownRow(d) && sourceDialog(d);
+  // Bot conversations are listed only as such a source (owned bots, or bots awaiting verification); private chats are never listed.
+  const personal = ownIds.length ? { $or: [{ type: { $nin: personalTypes } }, { type: 'bot', user_id: actor.tgId, account_id: { $in: ownIds }, owner_role: { $nin: ['member'] } }] } : { type: { $nin: personalTypes } };
   const filter = { account_id: q.account_id ?? { $in: ids }, ...personal, ...(!(admin && actor.isOwner) ? { access_status: 'accessible' } : {}) };
   const [syncs, items, total, counts] = await Promise.all([
     db.collection<Document & { _id: string }>('telegram_dialog_syncs').find({ _id: { $in: ids } }).toArray(),
-    db.collection('telegram_account_dialogs').find(filter, { projection: { account_id: 1, user_id: 1, telegram_chat_id: 1, title: 1, member_count: 1, username: 1, type: 1, access_status: 1, send_permission: 1, send_reason: 1, membership: 1, last_synced_at: 1 } }).sort({ title: 1, _id: 1 }).skip((q.page - 1) * q.limit).limit(q.limit).toArray(),
+    db.collection('telegram_account_dialogs').find(filter, { projection: { account_id: 1, user_id: 1, telegram_chat_id: 1, title: 1, member_count: 1, username: 1, type: 1, access_status: 1, send_permission: 1, send_reason: 1, membership: 1, owner_role: 1, last_synced_at: 1 } }).sort({ title: 1, _id: 1 }).skip((q.page - 1) * q.limit).limit(q.limit).toArray(),
     db.collection('telegram_account_dialogs').countDocuments(filter),
     ids.length ? db.collection('telegram_account_dialogs').aggregate([{ $match: { account_id: { $in: ids }, ...destinationFilter(allowChannels) } }, { $group: { _id: { a: '$account_id', p: '$send_permission' }, n: { $sum: 1 } } }]).toArray() : Promise.resolve([] as Document[]),
   ]);
   const countFor = (id: string) => ({ sendable: counts.filter(c => c['_id']?.a === id && c['_id']?.p === 'allowed').reduce((n, c) => n + Number(c['n']), 0), unverified: counts.filter(c => c['_id']?.a === id && c['_id']?.p !== 'allowed').reduce((n, c) => n + Number(c['n']), 0) });
-  return { accounts: accounts.map(a => ({ ...status(a, syncs.find(s => s['_id'] === String(a['_id'])), countFor(String(a['_id']))), ...(ownAll.includes(String(a['_id'])) ? { source: usableAccount(a) ? 'ready' as const : 'unavailable' as const } : {}) })), items: items.map(d => ({ id: String(d['_id']), account_id: String(d['account_id']), telegram_chat_id: String(d['telegram_chat_id']), title: String(d['title']), member_count: typeof d['member_count'] === 'number' ? d['member_count'] : null, username: d['username'] == null ? null : String(d['username']), type: String(d['type']), access_status: String(d['access_status']), send_permission: d['send_permission'] === 'allowed' || d['send_permission'] === 'denied' ? d['send_permission'] as 'allowed' | 'denied' : 'unverified' as const, send_reason: String(d['send_reason'] ?? 'Rescan needed to verify send permission'), membership: String(d['membership'] ?? 'unknown'), source: isSource(d), last_synced_at: date(d['last_synced_at']) })), total, page: q.page, pages: Math.ceil(total / q.limit), ...(sourceAccount ? { source_account: sourceAccount } : {}) };
+  return { accounts: accounts.map(a => ({ ...status(a, syncs.find(s => s['_id'] === String(a['_id'])), countFor(String(a['_id']))), ...(ownAll.includes(String(a['_id'])) ? { source: usableAccount(a) ? 'ready' as const : 'unavailable' as const } : {}) })), items: items.map(d => ({ id: String(d['_id']), account_id: String(d['account_id']), telegram_chat_id: String(d['telegram_chat_id']), title: String(d['title']), member_count: typeof d['member_count'] === 'number' ? d['member_count'] : null, username: d['username'] == null ? null : String(d['username']), type: String(d['type']), access_status: String(d['access_status']), send_permission: d['send_permission'] === 'allowed' || d['send_permission'] === 'denied' ? d['send_permission'] as 'allowed' | 'denied' : 'unverified' as const, send_reason: String(d['send_reason'] ?? 'Rescan needed to verify send permission'), membership: String(d['membership'] ?? 'unknown'), source: isSource(d), owner_role: role(d), source_unverified: ownRow(d) && role(d) === 'unverified', last_synced_at: date(d['last_synced_at']) })), total, page: q.page, pages: Math.ceil(total / q.limit), ...(sourceAccount ? { source_account: sourceAccount } : {}) };
 }
 export async function requestDiscovery(db: Db, actor: Actor, input: unknown, admin = false) {
   await requireAuthorizedUser(db, actor);

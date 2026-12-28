@@ -7,7 +7,7 @@ import { oid } from './crud.server';
 import { forwardingTaskDecision, loadSettings } from './app-config.server';
 import { accountBlockReason } from './accounts';
 import { isOwnerId } from './telegram-auth';
-import { subscriptionStop, SOURCE_TYPES, ownSourceAccount } from '../../../worker/forwarding-core.mjs';
+import { subscriptionStop, sourceDialog, ownSourceAccount } from '../../../worker/forwarding-core.mjs';
 import { forwardCreate, forwardingSettingsSchema, forwardingPrefs, safeForwardingDefaults, forwardAction, forwardScope, nextTaskStatus, publicTask, groupLimitFor, destinationTypes, type ForwardCreate } from './forwarding';
 type Actor = { tgId: number; isOwner: boolean };
 async function transaction<T>(db: Db, fn: (session: import('mongodb').ClientSession) => Promise<T>) { const session = db.client.startSession(); try { const result = await session.withTransaction(() => fn(session)); if (result === undefined) throw new HttpError(500, 'Operation was not committed'); return result; } finally { await session.endSession(); } }
@@ -46,8 +46,8 @@ async function resources(db: Db, userId: number, task: Pick<ForwardCreate, 'acco
  for (const dialog of discovered) {
   const restriction = await db.collection('groups').findOne({ user_id: userId, telegram_chat_id: dialog['telegram_chat_id'] });
   const sourceRole = String(dialog['_id']) === task.sourceId;
-  // A source chat must belong to an account the task owner connected themselves; bots and private chats are never destinations.
-  if (sourceRole ? !ownSourceAccount(account, userId) || dialog['user_id'] !== userId || !SOURCE_TYPES.includes(String(dialog['type'])) : personalTypes.includes(String(dialog['type']))) continue;
+  // A source chat must belong to an account the task owner connected themselves and be owned or administered by it; bots and private chats are never destinations.
+  if (sourceRole ? !ownSourceAccount(account, userId) || dialog['user_id'] !== userId || !sourceDialog(dialog) : personalTypes.includes(String(dialog['type']))) continue;
   if (restriction && (!restriction['is_active'] || !restriction['access_enabled'] || restriction['user_removed'] || !(sourceRole ? restriction['permissions']?.source : restriction['permissions']?.forwarding && restriction['permissions']?.target))) continue;
   allowedDialogs.push(dialog);
  }

@@ -35,6 +35,10 @@ export function subscriptionStop(user, planCode, now) {
 // Source chats come from every Telegram account the person connected themselves (account.user_id), whatever Telegram identity it logs in as.
 // Accounts connected by someone else (assigned to the person) and accounts handed to another user are never a message source. Private chats are not offered as sources.
 export const SOURCE_TYPES = ['group', 'supergroup', 'channel', 'bot'];
+// Of that account's chats, only those it owns or administers are sources: the scan's Telegram-verified owner_role must be 'owner' or 'admin'.
+// Chats the account merely joined, and rows whose role was never verified, are not sources.
+export const SOURCE_ROLES = ['owner', 'admin'];
+export const sourceDialog = dialog => Boolean(dialog) && SOURCE_TYPES.includes(String(dialog.type)) && SOURCE_ROLES.includes(String(dialog.owner_role));
 export function ownSourceAccount(account, userId) { const id = Number(userId); return Boolean(account) && Number.isFinite(id) && id > 0 && Number(account.user_id) === id && (account.assigned_user_id == null || Number(account.assigned_user_id) === id); }
 export function nextUtcDay(now) { const d = new Date(now); return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1); }
 export function acknowledgementIds(result, randomId) {

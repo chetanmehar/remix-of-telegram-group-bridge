@@ -4,7 +4,8 @@ import { SOURCE_KINDS, sourceKind, type SourceChat, type SourceKind, type Source
 import type { SourceAccount } from '@/lib/backend/dialog-discovery';
 
 const ONE: Record<SourceKind, string> = { Groups: 'group', Channels: 'channel', Bots: 'bot conversation' };
-const detail = (c: SourceChat) => [c.type === 'supergroup' ? 'Supergroup' : c.type === 'channel' ? 'Channel' : c.type === 'bot' ? 'Bot' : 'Group', c.username ? `@${c.username}` : '', c.type === 'bot' ? '' : c.members != null ? `${c.members.toLocaleString()} ${c.type === 'channel' ? 'subscribers' : 'members'}` : '', `ID ${c.chatId}`].filter(Boolean).join(' · ');
+const ROLE: Record<SourceChat['role'], string> = { owner: 'Owner', admin: 'Admin', unverified: 'Ownership not verified' };
+const detail = (c: SourceChat) => [ROLE[c.role], c.type === 'supergroup' ? 'Supergroup' : c.type === 'channel' ? 'Channel' : c.type === 'bot' ? 'Bot' : 'Group', c.username ? `@${c.username}` : '', c.type === 'bot' ? '' : c.members != null ? `${c.members.toLocaleString()} ${c.type === 'channel' ? 'subscribers' : 'members'}` : '', `ID ${c.chatId}`].filter(Boolean).join(' · ');
 const ownerName = (o: SourceOwner | undefined) => o ? `${o.name}${o.phone ? ` · ${o.phone}` : ''}` : 'Unknown account';
 
 /** Source chat choice: three kinds, one chat at a time, listed per account the viewer connected themselves (the server decides which). */
@@ -12,12 +13,12 @@ export function SourceChatPicker({ sources, owners, account, loading, value, onC
   const [open, setOpen] = useState<SourceKind | null>(null);
   const [search, setSearch] = useState('');
   const ready = account?.state === 'ready';
-  const picked = sources.find(s => s.id === value);
+  const picked = sources.find(s => s.id === value && s.role !== 'unverified');
   const rows = open ? sources.filter(s => sourceKind(s.type) === open) : [];
   const shown = rows.filter(s => !search.trim() || s.title.toLowerCase().includes(search.trim().toLowerCase()));
   return (
     <div className="space-y-2 text-xs">
-      <p className="text-sm font-semibold">Source Chat{ready ? <span className="font-normal text-muted-foreground"> · from the accounts you connected</span> : null}</p>
+      <p className="text-sm font-semibold">Source Chat{ready ? <span className="font-normal text-muted-foreground"> · chats your connected accounts own or administer</span> : null}</p>
       <div className="grid grid-cols-3 gap-2" role="group" aria-label="Source chat kind">
         {SOURCE_KINDS.map(k => <Button key={k} type="button" variant="outline" aria-pressed={open === k} onClick={() => { setOpen(open === k ? null : k); setSearch(''); }} className={`min-h-11 ${open === k ? 'border-primary bg-primary/30' : ''}`}>{k}</Button>)}
       </div>
@@ -36,13 +37,14 @@ export function SourceChatPicker({ sources, owners, account, loading, value, onC
             {!o.ready ? <p className="text-destructive">This account is not connected or enabled right now, so its chats are not shown. Reconnect it in Accounts.</p>
               : mine.length ? <ul className="max-h-72 divide-y divide-border overflow-y-auto">
                 {mine.map(c => <li key={c.id}>
-                  <button type="button" aria-pressed={c.id === value} onClick={() => { onChange(c.id); setOpen(null); }} className={`block min-h-12 w-full p-2 text-left ${c.id === value ? 'bg-primary/30' : ''}`}>
+                  <button type="button" aria-pressed={c.id === value} disabled={c.role === 'unverified'} onClick={() => { onChange(c.id); setOpen(null); }} className={`block min-h-12 w-full p-2 text-left disabled:opacity-60 ${c.id === value ? 'bg-primary/30' : ''}`}>
                     <span className="block truncate text-sm font-semibold">{c.title}</span>
                     <span className="block break-words text-muted-foreground">{detail(c)}</span>
+                    {c.role === 'unverified' && <span className="block break-words text-muted-foreground">Telegram has not confirmed this account owns or administers this chat, so it cannot be picked. Press Scan All Accounts below to check again.</span>}
                   </button>
                 </li>)}
               </ul>
-              : <p className="text-muted-foreground">{all ? `No ${ONE[open]} matches this search.` : `No ${ONE[open]}s found in this account yet. Press Scan All Accounts below, then open this list again.`}</p>}
+              : <p className="text-muted-foreground">{all ? `No ${ONE[open]} matches this search.` : `This account does not own or administer any ${ONE[open]} that Telegram has confirmed. Chats it only joined are not listed. Press Scan All Accounts below to check again.`}</p>}
           </section>;
         })}
       </div>}

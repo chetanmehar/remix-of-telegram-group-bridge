@@ -44,7 +44,7 @@ describe('protected forwarding API operations',()=>{
 });
 
 const discoveredRows = (ownerId = 123, linkedAccount = accountId) => [
- {_id:new ObjectId(id),account_id:linkedAccount,user_id:ownerId,telegram_chat_id:'-100111',access_status:'accessible',type:'supergroup',send_permission:'allowed'},
+ {_id:new ObjectId(id),account_id:linkedAccount,user_id:ownerId,telegram_chat_id:'-100111',access_status:'accessible',type:'supergroup',send_permission:'allowed',owner_role:'admin'},
  {_id:new ObjectId(target),account_id:linkedAccount,user_id:ownerId,telegram_chat_id:'-100222',access_status:'accessible',type:'supergroup',send_permission:'allowed'},
  {_id:new ObjectId('d'.repeat(24)),account_id:linkedAccount,user_id:ownerId,telegram_chat_id:'-100333',access_status:'accessible',type:'supergroup',send_permission:'allowed'}
 ];
