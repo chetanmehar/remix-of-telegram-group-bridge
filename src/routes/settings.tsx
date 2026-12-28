@@ -106,7 +106,7 @@ function SettingsPage() {
           <section className={box}>
             <p className={head}><ShieldCheck className="size-4" /> Safety</p>
             <Row k="Random Extra Delay (0–5 Seconds)" I={Shuffle} on={!!t['Random Extra Delay (0–5 Seconds)']} onClick={() => flip('Random Extra Delay (0–5 Seconds)')} />
-            <p className="text-[10px] text-muted-foreground">FloodWait handling and duplicate protection are always on. Stop on permanent error: {api.query.isSuccess && api.settings.stopOnError ? 'on' : 'off'} (Owner setting).</p>
+            <p className="text-[10px] text-muted-foreground">FloodWait handling and duplicate protection are always on. An isolated group rejection does not stop other eligible groups. Unsafe or uncertain results pause the task; uncertain messages are not resent.</p>
           </section>
 
           <section className={box}>

@@ -11,7 +11,7 @@
 - Selected destination count, Select All, separate source categories, ownership, permissions, batch limits, FloodWait, Pause/Resume/Stop and durable queues remain in place. The 100-group rule was already supported and was exercised separately by automated selection/schema tests.
 
 ## Verification
-- Application suite: 666 tests passed before the final narrow Scheduler compatibility adjustment; the targeted Scheduler suite was rerun afterwards.
+- Application suite: 666 tests passed after the final cross-app changes; the targeted Scheduler suite also passed (24 tests).
 - Worker suite: 152 tests passed, including partial/changed keyboards, safe read-back failure, isolated group failure, finite one/two-pass repeats, restart recovery, Stop, expiry and uncertainty.
 - Build log: clean after code edits.
 - Real running app at 1280×1800 and 485×1800: finite text-repeat count/interval and Scheduler count/Once controls exercised without network stubs or simulated accounts; no page exceptions or horizontal overflow. Signed-out only; authenticated submissions were not exercised.
@@ -29,3 +29,26 @@ There is no MONGO_URI, MTProto API ID/hash or account-session key available in t
 6. Test a finite two-run schedule and Pause/Resume/Stop; inspect logs across an actual Worker restart. Never retry an uncertain submission without inspecting Telegram.
 
 Telegram native forwarding reference: https://core.telegram.org/method/messages.forwardMessages
+
+## Cross-app rule audit
+Rule: original messages must not become plain text, each selected authorized group gets its own truthful result, isolated failures must not block safe remaining groups, and repeated forwarding must end at a finite count.
+
+| Place | Code read this turn / verification | Rule outcome |
+| --- | --- | --- |
+| Mini App `/`, SourceChatPicker, MessagePicker | Source, UI controls exercised signed out; no authenticated source selection | Native selection/account identity retained; finite count control added; copy refused for button messages by shared Worker |
+| Mini App `/settings` | Entire screen read; shared taskInput/create APIs read | Same send path/keyboard guard; no alternate sender; safety explanation corrected |
+| Owner `/admin/forwarding` | Editor, monitor, controls, detail code read | Shared API/Worker safeguards apply; added missing per-destination status, acknowledgement and button notes in existing detail panel |
+| Mini App `/schedule` | Screen exercised signed out; create/edit/control/duplicate APIs read | Configurable finite count; schedule preserves its source task/account/destinations |
+| Owner `/admin/scheduler` | Editor, existing schedule value forwarding and APIs read | Existing schedule values preserved; added missing count control for forwarding/group-message campaigns only |
+| Shared forwarding API/schema/client and forwarding_tasks/queue/log operations | Read; automated contracts passed | Per-account cap/ownership, idempotency and acknowledgement-only counters preserved; count stored for new tasks; no settled rows rewritten |
+| Message preview API, Worker importer, group/account peer gates | Read; existing regression suites passed | Exact owning account, source/destination separation, no other-user fallback; preview remains read-only |
+| Koyeb Worker dispatcher, forwarding engine, native account sender | Read; Worker contracts passed | One sender, bounded batches, finite custom repeats; isolated failures continue; uncertainty/expiry/revocation still pause |
+| Scheduler Worker hand-offs, recovery, create/edit/duplicate/control | Read; Scheduler contracts passed | Same delivery engine and source account; finite occurrence cap; duplicate remains a new paused campaign, not an edit to delivered records |
+| ForwardTaskControls and Owner log views | Read; no signed-in rows available | Mini App already displayed per-job notes; Owner detail gap fixed; shared logs include button outcomes |
+| Broadcasts and notification senders | Read | Separate composed Bot API messages already include configured reply_markup; they do not forward originals and were not changed |
+| Public Telegram welcome webhook | Sending call read | Composed Open App keyboard, not original-message forwarding; untouched |
+| Server role entrypoint | Read | Worker role loads the same Worker; no independent sending path |
+
+No settled sent/paid/refunded/closed records, permissions, stored Owner settings, secrets or example application data were modified.
+
+Owner-screen browser check correctly reached the “Owner only” gate without authentication; no Owner table row, new per-destination detail or Owner count control was exercised live. Both Mini App repeat controls were exercised at both viewport sizes after the final changes.
