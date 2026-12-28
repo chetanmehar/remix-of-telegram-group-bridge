@@ -99,3 +99,10 @@ export function selectWithinLimit(current: string[], candidates: UnifiedGroup[],
   }
   return { next, skipped };
 }
+
+// Both services report the commit Koyeb deployed; nothing is claimed when either side did not report one.
+export function versionLine(web: string | null, workers: (string | null)[]) {
+  const worker = workers.length ? [...new Set(workers.map(c => c ?? "not reported"))].join(", ") : "offline";
+  const same = Boolean(web) && workers.length > 0 && workers.every(c => c === web);
+  return `Web ${web ?? "not reported"} · Worker ${worker} · ${same ? "Same commit" : web && workers.length && workers.every(Boolean) ? "Different commits — redeploy" : "Cannot compare"}`;
+}

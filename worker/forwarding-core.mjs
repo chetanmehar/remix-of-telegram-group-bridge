@@ -55,15 +55,39 @@ const keyboard = message => (message?.replyMarkup?.rows ?? []).map(row => (row.b
  type: b.className ?? '', text: b.text ?? '', url: b.url ?? '', data: b.data ? Array.from(b.data) : null,
  query: b.query ?? '', samePeer: Boolean(b.samePeer), requiresPassword: Boolean(b.requiresPassword),
 })));
+// Link buttons and bot-action (callback) buttons are counted separately, position by position, against the message Telegram delivered.
+const KINDS = [['link', 'Link buttons'], ['callback', 'Bot-action buttons'], ['other', 'Other buttons']];
+const kindOf = b => /^KeyboardButtonUrl(Auth)?$/.test(b.type) ? 'link' : b.type === 'KeyboardButtonCallback' ? 'callback' : 'other';
+export function buttonReport(source, delivered) {
+  const original = keyboard(source), actual = delivered ? keyboard(delivered) : null;
+  const out = { link: { total: 0, kept: 0, changed: 0, removed: 0 }, callback: { total: 0, kept: 0, changed: 0, removed: 0 }, other: { total: 0, kept: 0, changed: 0, removed: 0 }, verified: Boolean(actual) };
+  original.forEach((row, r) => row.forEach((button, i) => {
+    const slot = out[kindOf(button)]; slot.total++;
+    if (!actual) return;
+    const now = actual[r]?.[i];
+    if (!now) slot.removed++; else if (JSON.stringify(now) === JSON.stringify(button)) slot.kept++; else slot.changed++;
+  }));
+  return out;
+}
+const breakdown = report => KINDS.filter(([k]) => report[k].total).map(([k, label]) => `${label}: ${report[k].kept} of ${report[k].total} kept${report[k].changed ? `, ${report[k].changed} changed` : ''}${report[k].removed ? `, ${report[k].removed} removed` : ''}`).join(' · ');
 export function buttonNote(source, response, messageIds, asCopy = false) {
   const original = keyboard(source);
   if (!original.some(row => row.length)) return '';
   const delivered = (response?.updates ?? []).find(u => messageIds.includes(u?.message?.id))?.message;
   if (!delivered) return 'Telegram did not report whether the inline buttons were kept; delivery is acknowledged, button preservation is unverified';
-  const actual = keyboard(delivered);
-  if (JSON.stringify(original) === JSON.stringify(actual)) return 'Inline buttons kept';
-  if (actual.some(row => row.length)) return 'Telegram changed or removed some inline buttons; the delivered keyboard does not match the original';
-  return `Telegram removed the inline buttons from this ${asCopy ? 'copy' : 'forward'}; Telegram returned no reason for the removal`;
+  const actual = keyboard(delivered), report = buttonReport(source, delivered), detail = breakdown(report);
+  if (JSON.stringify(original) === JSON.stringify(actual)) return `Inline buttons kept · ${detail}${report.callback.total ? ' · Press a bot-action button in the group to confirm the original bot answers it' : ''}`;
+  if (actual.some(row => row.length)) return `Telegram changed or removed some inline buttons; the delivered keyboard does not match the original · ${detail}`;
+  const others = report.callback.total + report.other.total;
+  return `Telegram removed the inline buttons from this ${asCopy ? 'copy' : 'forward'}; Telegram returned no reason for the removal · ${detail}${others ? ` · This keyboard has ${others} button(s) that are not links; a forward usually keeps a keyboard only when every button is a link` : ''}`;
+}
+// What Telegram answered, reduced to type names and message IDs: no message text, peers or credentials.
+export function telegramSummary(response, messageIds) {
+  const names = (response?.updates ?? []).map(u => String(u?.className ?? '')).filter(n => /^[A-Za-z]{1,60}$/.test(n));
+  const message = (response?.updates ?? []).find(u => messageIds.includes(u?.message?.id))?.message;
+  const parts = [`${/^[A-Za-z]{1,60}$/.test(String(response?.className ?? '')) ? response.className : 'Response'}${names.length ? ` [${[...new Set(names)].join(', ')}]` : ''}`, `message IDs ${messageIds.join(', ')}`];
+  if (message) parts.push(message.fwdFrom ? 'forward header present' : 'no forward header', `${(message.replyMarkup?.rows ?? []).reduce((n, r) => n + (r.buttons?.length ?? 0), 0)} button(s) in the delivered message`);
+  return parts.join(' · ').slice(0, 300);
 }
 export function nextRepeatRound(task, currentRound) {
   const limit = Number(task.repeatCount ?? 10);

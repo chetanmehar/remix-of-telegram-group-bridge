@@ -57,3 +57,13 @@ describe('account-to-group matching', () => {
     expect(effectiveSelection(new Set(['-1', '-2', '-3', '-9']), groups, ['A', 'B'])).toEqual(['-1', '-2']);
   });
 });
+
+describe('deployed version line', () => {
+  it('says Same commit only when the Web Service and every live Worker report the same one', async () => {
+    const { versionLine } = await import('./forward-targets');
+    expect(versionLine('abc1234', ['abc1234'])).toBe('Web abc1234 · Worker abc1234 · Same commit');
+    expect(versionLine('abc1234', ['def5678'])).toBe('Web abc1234 · Worker def5678 · Different commits — redeploy');
+    expect(versionLine('abc1234', [])).toBe('Web abc1234 · Worker offline · Cannot compare');
+    expect(versionLine(null, [null])).toBe('Web not reported · Worker not reported · Cannot compare');
+  });
+});

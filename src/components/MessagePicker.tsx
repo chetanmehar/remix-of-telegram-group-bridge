@@ -61,7 +61,7 @@ export function MessagePicker({ accountId, sourceId, selected, onChange, max, em
           </li>); })}
       </ul>}
       {more && state !== 'loading' && <Button type="button" variant="outline" size="sm" onClick={() => void load(true)}>Load Older Messages</Button>}
-      {items.some(m => m.buttons > 0) && <p className="text-muted-foreground">Buttons are never removed by this app: messages are sent with Telegram's own forward. Telegram decides whether they stay. Turn off Send as a copy for button messages. A matching keyboard does not verify that the original bot still answers its actions. After sending, the task history shows for each group whether Telegram kept the buttons.</p>}
+      {items.some(m => m.buttons > 0) && <p className="text-muted-foreground">Buttons are never removed by this app: messages are sent with Telegram's own forward. Telegram decides whether they stay: link buttons usually survive a forward, while a keyboard that contains bot-action buttons is usually dropped as a whole. Turn off Send as a copy for button messages. A matching keyboard does not verify that the original bot still answers its actions. After sending, the task history shows for each group whether Telegram kept the buttons.</p>}
     </div>
   );
 }

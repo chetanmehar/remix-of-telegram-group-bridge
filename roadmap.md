@@ -102,3 +102,7 @@ Steps 1–17 remain intact. No Step 19 work.
 ## Owned and admin-managed source chats (28 Dec)
 - [x] Scan records each chat's Telegram-verified role (owner / admin / member / unverified); Source Chat offers only owned or administered groups, channels and owned bots per account, shows unverified ones as unpickable, hides joined-only chats; server, message loading, task creation and Worker enforce it; tests + desktop and phone checks with stand-in data.
 - [ ] Real Telegram check after the Worker deploys (needs the deployed Koyeb Worker and the Owner's accounts): rescan, confirm Owner/Admin labels, forward one button message to 2 test groups.
+
+## Final inline-button forwarding audit (28 Dec)
+- [x] Per-group button report now counts link, bot-action and other buttons separately (kept / changed / removed); Telegram's reply summary stored per group and shown in the Owner task details; a refused destination fails only itself; Owner Service Status shows Web and Worker commit.
+- [ ] Real Telegram test: one message with link + bot-action buttons to 2 authorized test groups, after Web Service and Worker are Healthy on the same commit. Waits on the Owner's Koyeb deployment and Telegram accounts; not reachable from the sandbox.

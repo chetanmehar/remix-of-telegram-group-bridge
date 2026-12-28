@@ -37,7 +37,7 @@ test('a group whose scan did not verify sending is rejected before provider call
   await assert.rejects(peer(f.client, f.db, f.task, f.chatId, false), /access changed/); assert.equal(f.resolved, undefined);
 });
 test('default supergroup sending restrictions are honored', async () => {
-  const f = fixture({ restricted: true }); await assert.rejects(peer(f.client, f.db, f.task, f.chatId, false), /cannot send/);
+  const f = fixture({ restricted: true }); await assert.rejects(peer(f.client, f.db, f.task, f.chatId, false), e => /cannot send/.test(e.message) && e.permissionError === true && !e.taskBlock);
 });
 test('an account owned by another user cannot use the discovered peer, before provider calls', async () => {
   const f = fixture(); f.rows.telegram_accounts[0].user_id = 456;
@@ -61,7 +61,7 @@ test('missing delivered markup is read through the exact destination peer and ac
  const markup = {rows:[{buttons:[{className:'KeyboardButtonUrl',text:'Open',url:'https://example.com'}]}]};
  let reads = 0;
  const client = {getMessages: async (peer, params) => { reads++; assert.equal(peer,'selected-destination');assert.deepEqual(params,{ids:[77]});return [{className:'Message',id:77,replyMarkup:markup}];}};
- assert.equal(await deliveredButtonNote(client,'selected-destination',{replyMarkup:markup},{updates:[]},[77],false),'Inline buttons kept');
+ assert.equal(await deliveredButtonNote(client,'selected-destination',{replyMarkup:markup},{updates:[]},[77],false),'Inline buttons kept · Link buttons: 1 of 1 kept');
  assert.equal(reads,1);
 });
 test('failed read-back reports unverified buttons without throwing or resending an acknowledged message', async () => {

@@ -52,3 +52,11 @@ Rule: original messages must not become plain text, each selected authorized gro
 No settled sent/paid/refunded/closed records, permissions, stored Owner settings, secrets or example application data were modified.
 
 Owner-screen browser check correctly reached the “Owner only” gate without authentication; no Owner table row, new per-destination detail or Owner count control was exercised live. Both Mini App repeat controls were exercised at both viewport sizes after the final changes.
+
+## Final audit — 28 December 2026 (later)
+- Gap fixed: an access refusal raised while checking a destination (left, banned, cannot send, needs rescan) was retried as an unexplained error and, with Stop on Error, paused the whole task. It now fails only that group with its reason. A refused source stops the task with all destinations still pending.
+- The per-group note counts link buttons, bot-action (callback) buttons and other buttons separately: kept, changed, removed. When every button is kept and bot-action buttons are present, the note asks for one press in the group, because a matching keyboard does not prove the bot answers.
+- Each delivered job stores Telegram's reply reduced to type names, message IDs, forward header and delivered button count (no text, peers or credentials); shown in the Owner task details.
+- Worker heartbeat and the Web Service report Koyeb's `KOYEB_GIT_SHA`; Owner > Forwarding > Service Status shows both and says "Same commit" only when they match.
+- Telegram limitation (community-reported, not confirmed on these accounts): a forward keeps its keyboard only when every button is a link; one bot-action button drops the whole keyboard. Callback presses are answered only by the bot that sent the message. Supported alternatives: the bot itself posts the message in each group, or the bot's inline mode / a share button (`switch_inline_query`).
+- Not done: no real Telegram delivery, deployment or commit comparison was performed from the sandbox.

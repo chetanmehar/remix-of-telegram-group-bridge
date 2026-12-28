@@ -44,7 +44,7 @@ let tickBusy=false;
 const timer=setInterval(()=>{if(tickBusy||stopping||restorePaused)return;tickBusy=true;void appGates().then(g=>g.restoring?undefined:heartbeat()).catch(()=>{}).finally(()=>{tickBusy=false;});},1500);
 // Account logins get their own fast loop so a new QR/OTP job is picked up within ~0.5s.
 let accBusy=false;const accTimer=setInterval(()=>{if(accBusy||stopping||restorePaused)return;accBusy=true;void accounts.tick().catch(()=>{}).finally(()=>{accBusy=false;});},Math.max(200,Number(process.env.WORKER_ACCOUNT_TICK_MS??500)));
-async function heartbeat(status=stopping?'stopping':'running'){await db.collection('worker_health').updateOne({_id:workerId},{$set:{kind:'forwarding',status,lastSeenAt:new Date(),telegramVerifiedAt,currentTask}},{upsert:true});}
+async function heartbeat(status=stopping?'stopping':'running'){await db.collection('worker_health').updateOne({_id:workerId},{$set:{kind:'forwarding',status,lastSeenAt:new Date(),telegramVerifiedAt,currentTask,commit:/^[0-9a-f]{7,40}$/i.test(process.env.KOYEB_GIT_SHA??'')?process.env.KOYEB_GIT_SHA.slice(0,7):null}},{upsert:true});}
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{stopping=true;});
 // Legacy schedules are deliberately not auto-executed without Step 6 account/group validation.
 // Step 6 schedules are durable forwarding_tasks.runAt/nextAttemptAt entries. Step 14 owns other schedule kinds.
