@@ -92,3 +92,9 @@ Steps 1–17 remain intact. No Step 19 work.
 
 ## Per-user connected-account source chats (27 Dec)
 - [x] Source chats come from every account the logged-in user connected (not only the Owner-ID account); Groups / Channels / Bots lists are split per account with name and masked phone; history and forwarding use exactly the owning account; two-user, two-accounts-each isolation tests on server and Worker.
+
+## Inline buttons and multi-group delivery (28 Dec)
+- [x] Tighten native keyboard outcome checks; reject copy mode for button messages without recreating buttons.
+- [x] Continue after isolated destination failures; test 100-group selection and finite repeat limits.
+- [x] Add finite repeat count to existing repeat and schedule controls; verify Worker persistence and checks.
+- [ ] Real inline-button delivery to a few authorized groups: blocked by missing MongoDB and MTProto credentials and Koyeb access; no live delivery claim.

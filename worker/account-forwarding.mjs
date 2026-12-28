@@ -1,7 +1,7 @@
 import { Api, utils } from 'teleproto';
 import bigInt from 'big-integer';
 import { createHash } from 'node:crypto';
-import { acknowledgementIds, nextUtcDay, buttonNote } from './forwarding-core.mjs';
+import { acknowledgementIds, nextUtcDay, buttonNote, requireNativeKeyboard } from './forwarding-core.mjs';
 import { permittedAccountDialog } from './group-access.mjs';
 import { ObjectId } from 'mongodb';
 import { authorizedAccount, leaseAccount, releaseAccount, openAccount, failAccount, authFailure } from './account-runtime.mjs';
@@ -70,6 +70,7 @@ export async function sendAccountMessage(db, context, task, chatId, messageId, o
     const message = await cached(context, `message:${task.sourceChatId}:${messageId}`, 60000, async () => (await context.client.getMessages(fromPeer, { ids: [messageId] }))[0]);
     if (!message || message.className === 'MessageEmpty' || message.noforwards || (!task.includeMedia && message.media)) throw Object.assign(new Error(!message || message.className === 'MessageEmpty' ? 'Source message no longer exists' : message.noforwards ? 'Source message is protected: Telegram blocks forwarding and copying it' : 'Source message contains media and media forwarding is off'), { permissionError: true });
     sourceMessage = message;
+    requireNativeKeyboard(message, task.asCopy);
   }
   const today = new Date().toISOString().slice(0, 10);
   // Cap zero means sending is not authorized. Counters reserve attempts, not imaginary deliveries.
@@ -102,9 +103,9 @@ export async function sendAccountMessage(db, context, task, chatId, messageId, o
   const response = await context.client.invoke(task.messageType === 'Custom message' ? new Api.messages.SendMessage({ peer: toPeer, message: task.customText, randomId, noWebpage: true }) : new Api.messages.ForwardMessages({ fromPeer, toPeer, id: [messageId], randomId: [randomId], dropAuthor: Boolean(task.asCopy) }));
   const messageIds = acknowledgementIds(response, randomId);
   if (!messageIds.length) throw new Error('Telegram returned no message acknowledgement');
-  await col.updateOne({ _id: account._id }, { $inc: { forwarded: 1 }, $set: { last_active_at: new Date(), last_checked_at: new Date(), updated_at: new Date() } });
-  // What Telegram actually delivered decides the button report; nothing is assumed.
-  return { ok: true, messageIds, note: buttonNote(sourceMessage, response, messageIds, Boolean(task.asCopy)), interval: Math.max(1000, account.min_interval_ms ?? 3000) };
+  await col.updateOne({ _id: account._id }, { $inc: { forwarded: 1 }, $set: { last_active_at: new Date(), last_checked_at: new Date(), updated_at: new Date() } }).catch(() => {});
+  const note = await deliveredButtonNote(context.client, toPeer, sourceMessage, response, messageIds, Boolean(task.asCopy));
+  return { ok: true, messageIds, note, interval: Math.max(1000, account.min_interval_ms ?? 3000) };
 }
 
 export async function sourceMessages(db, context, task) {
@@ -116,4 +117,16 @@ export async function sourceMessages(db, context, task) {
  if (task.messageIds?.length && task.messageIds.some(id => !messages.some(m => m?.id === id && m.className !== 'MessageEmpty'))) throw Object.assign(new Error('An explicit source message was not found'), { permissionError: true });
  const ids = messages.filter(m => m?.className === 'Message' && !m.noforwards && (task.includeMedia || !m.media) && (m.message || m.media) && (!task.automatic || m.id > (task.lastSourceMessageId ?? 0))).slice(0, task.messageLimit).map(m => m.id).sort((a,b) => a-b);
  return { ids, cursor: Math.max(task.lastSourceMessageId ?? 0, ...messages.filter(m => Number.isInteger(m?.id)).map(m => m.id)) };
+}
+
+// A read-back failure cannot turn an acknowledged send into a retry or a failed delivery.
+export async function deliveredButtonNote(client, peer, source, response, messageIds, asCopy) {
+  let report = response;
+  if ((source?.replyMarkup?.rows ?? []).some(r => r.buttons?.length) && !(response?.updates ?? []).some(u => messageIds.includes(u.message?.id))) {
+    try {
+      const delivered = await client.getMessages(peer, { ids: messageIds });
+      report = { updates: [...(response?.updates ?? []), ...delivered.filter(m => m?.className === 'Message' && messageIds.includes(m.id)).map(message => ({ message }))] };
+    } catch { /* The note reports preservation as unverified; no resend. */ }
+  }
+  return buttonNote(source, report, messageIds, asCopy);
 }

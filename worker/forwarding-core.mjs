@@ -15,11 +15,11 @@ export function providerFailure(error, submitted, attempts, settings) {
  if (wait > 0) return { status: 'retry', retryable: true, waitMs: wait * 1000, message: `Telegram FloodWait: ${wait} seconds` };
  const message = error?.errorMessage ?? error?.message ?? '';
  if (/AUTH_KEY|SESSION_REVOKED|SESSION_EXPIRED|USER_DEACTIVATED/.test(message)) return { status: 'failed', retryable: false, pause: true, message: 'Telegram account authentication failed' };
- const rejected = /CHAT_|CHANNEL_|USER_NOT_PARTICIPANT|MESSAGE_ID_INVALID|MESSAGE_EMPTY|MEDIA_|SEND_AS_PEER_INVALID/.test(error?.errorMessage ?? '');
+ const rejected = (Number(error?.code) >= 400 && Number(error?.code) < 500 && Number(error?.code) !== 420) || /CHAT_|CHANNEL_|USER_NOT_PARTICIPANT|MESSAGE_ID_INVALID|MESSAGE_EMPTY|MEDIA_|SEND_AS_PEER_INVALID/.test(error?.errorMessage ?? '');
  if (submitted && !rejected && !error?.permissionError) return { status: 'unknown', retryable: false, pause: true, message: 'Telegram result is uncertain; no automatic resend' };
  const retryable = !submitted && !error?.permissionError && !/CHAT_|CHANNEL_|USER_NOT_PARTICIPANT|MESSAGE_ID_INVALID/.test(message);
  const retry = retryable && settings.autoRetry && attempts <= settings.maxRetries;
- return { status: retry ? 'retry' : 'failed', retryable, pause: settings.stopOnError && !retry, waitMs: retry ? Math.min(60000, 1000 * 2 ** attempts) : 0, message: error?.permissionError ? String(error.message) : telegramReason(error?.errorMessage ?? '') };
+ return { status: retry ? 'retry' : 'failed', retryable, pause: settings.stopOnError && !retry && !rejected && !error?.permissionError, waitMs: retry ? Math.min(60000, 1000 * 2 ** attempts) : 0, message: error?.permissionError ? String(error.message) : telegramReason(error?.errorMessage ?? '') };
 }
 export function nextSendTime({ now, taskDelay, minDelay, speed, accountInterval, groupDelay, lastAttemptAt = 0, floodUntil = 0 }) {
  if (![now, taskDelay, minDelay, speed, accountInterval, groupDelay, lastAttemptAt, floodUntil].every(Number.isFinite) || speed <= 0) throw new Error('Invalid forwarding timing');
@@ -46,11 +46,27 @@ export function acknowledgementIds(result, randomId) {
  return [...new Set(ids)];
 }
 
-// Compares the inline keyboard of the original with the message Telegram returned for this delivery.
+// Compare every row, label and action, not just the presence of some markup.
+const keyboard = message => (message?.replyMarkup?.rows ?? []).map(row => (row.buttons ?? []).map(b => ({
+ type: b.className ?? '', text: b.text ?? '', url: b.url ?? '', data: b.data ? Array.from(b.data) : null,
+ query: b.query ?? '', samePeer: Boolean(b.samePeer), requiresPassword: Boolean(b.requiresPassword),
+})));
 export function buttonNote(source, response, messageIds, asCopy = false) {
-  if (!(source?.replyMarkup?.rows ?? []).length) return '';
+  const original = keyboard(source);
+  if (!original.some(row => row.length)) return '';
   const delivered = (response?.updates ?? []).find(u => messageIds.includes(u?.message?.id))?.message;
-  if (!delivered) return 'Telegram did not report whether the inline buttons were kept';
-  if ((delivered.replyMarkup?.rows ?? []).length) return 'Inline buttons kept';
-  return asCopy ? 'Telegram removed the inline buttons: a copy sent from a personal account cannot carry them (turn off "Send as a copy")' : 'Telegram removed the inline buttons from this forward';
+  if (!delivered) return 'Telegram did not report whether the inline buttons were kept; delivery is acknowledged, button preservation is unverified';
+  const actual = keyboard(delivered);
+  if (JSON.stringify(original) === JSON.stringify(actual)) return 'Inline buttons kept';
+  if (actual.some(row => row.length)) return 'Telegram changed or removed some inline buttons; the delivered keyboard does not match the original';
+  return `Telegram removed the inline buttons from this ${asCopy ? 'copy' : 'forward'}; Telegram returned no reason for the removal`;
+}
+export function nextRepeatRound(task, currentRound) {
+  const limit = Number(task.repeatCount ?? 10);
+  const next = Number(currentRound ?? 0) + 1;
+  return task.repeat && task.messageType === 'Custom message' && Number.isInteger(limit) && limit >= 1 && limit <= 1000 && next < limit ? next : null;
+}
+
+export function requireNativeKeyboard(message, asCopy) {
+  if (asCopy && (message?.replyMarkup?.rows ?? []).some(r => r.buttons?.length)) throw Object.assign(new Error('This source message has inline buttons. Turn off "Send as a copy" to use native forwarding; Telegram decides whether its buttons survive'), { permissionError: true });
 }

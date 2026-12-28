@@ -26,3 +26,16 @@ describe('forwarding upgrade rules', () => {
   it('channels are destinations only when the Owner allows them', () => { expect(destinationTypes(false)).not.toContain('channel'); expect(destinationTypes(true)).toContain('channel'); const row = { id: 'd1', account_id: 'a', telegram_chat_id: '-1', title: 'C', member_count: null, username: null, type: 'channel', access_status: 'accessible', send_permission: 'allowed' as const, send_reason: '', membership: 'member', source: false, last_synced_at: null }; expect(unifyGroups([row])).toHaveLength(0); expect(unifyGroups([row], true)).toHaveLength(1); });
   it('Select All fills each sending account up to the limit and reports the rest', () => { const groups = Array.from({ length: 5 }, (_, i) => ({ chatId: `-${i}`, title: `g${i}`, type: 'group', members: null, links: [{ accountId: i < 3 ? 'a' : 'b', dialogId: `d${i}`, permission: 'allowed' as const, reason: '', membership: 'member' }] })); const r = selectWithinLimit([], groups, groups, ['a', 'b'], 2); expect(r.next.size).toBe(4); expect(r.skipped).toBe(1); expect(perAccountCounts(r.next, groups, ['a', 'b']).get('a')).toBe(2); });
 });
+
+describe('100-group selection and finite repeats', () => {
+ it('selects exactly 100 eligible groups when limits allow, without selecting unverified groups', () => {
+   const groups = Array.from({length:101},(_,i)=>({chatId:`-${i}`,title:`g${i}`,type:'group',members:null,links:[{accountId:'a',dialogId:i.toString(16).padStart(24,'0'),permission:i===100?'unverified' as const:'allowed' as const,reason:'',membership:'member'}]}));
+   const r = selectWithinLimit([],groups,groups,['a'],100); expect(r.next.size).toBe(100);expect(r.next.has('-100')).toBe(false);
+   expect(perAccountCounts(r.next,groups,['a']).get('a')).toBe(100);
+   expect(forwardCreate.parse({...draft,sourceId:'',targetIds:groups.slice(0,100).map(g=>g.links[0]!.dialogId)}).targetIds).toHaveLength(100);
+ });
+ it('requires a finite positive integer count up to 1000 and stores the chosen count', () => {
+   expect(forwardCreate.parse({...draft,sourceId:'',repeat:true,repeatCount:2}).repeatCount).toBe(2);
+   for (const repeatCount of [0,-1,1.5,1001,Infinity]) expect(()=>forwardCreate.parse({...draft,sourceId:'',repeat:true,repeatCount})).toThrow();
+ });
+});

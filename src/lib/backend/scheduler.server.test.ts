@@ -267,3 +267,19 @@ describe("automation rules", () => {
     await sch.deleteRule(db, owner, r.id); expect(rows["automation_rules"]).toHaveLength(0);
   });
 });
+
+describe('finite scheduled forwarding', () => {
+ it('ends after two configured occurrences, reuses the delivery engine and does not restart itself', async () => {
+  const t = await sch.createTask(db, owner, {task:task({schedule:sched({maxRuns:2})}),idempotencyKey:'finite-00001'}, now());
+  clock=Date.parse('2026-12-10T04:31:00Z'); await engine().tick();
+  const first=rows['forwarding_tasks']!.find(f=>f.scheduledTaskId===t.id); first.status='completed';
+  clock+=86400000;await engine().tick();
+  const schedule=rows['scheduled_tasks']!.find(s=>String(s._id)===t.id);
+  expect(schedule).toMatchObject({status:'completed',runs:2,next_run_at:null});
+  clock+=86400000;await engine().tick();
+  expect(rows['forwarding_tasks']!.filter(f=>f.scheduledTaskId===t.id)).toHaveLength(2);
+ });
+ it('rejects an unbounded or invalid occurrence count', async () => {
+  for(const maxRuns of [0,1.5,1001,Infinity]) await expect(sch.createTask(db,owner,{task:task({schedule:sched({maxRuns})}),idempotencyKey:'invalid-00001'},now())).rejects.toMatchObject({status:400});
+ });
+});

@@ -22,3 +22,20 @@ test('the button report comes from the message Telegram returned, never from an 
   assert.match(buttonNote(source, { updates: [{ message: { id: 9 } }] }, [9], true), /copy/);
   assert.match(buttonNote(source, { updates: [{ id: 9 }] }, [9]), /did not report/);
 });
+
+test('partial keyboards, altered URL actions and changed callback data never claim preservation', () => {
+  const url = { className: 'KeyboardButtonUrl', text: 'Open', url: 'https://example.com' };
+  const action = { className: 'KeyboardButtonCallback', text: 'Details', data: Buffer.from('details') };
+  const source = { replyMarkup: { rows: [{ buttons: [url, action] }] } };
+  const report = buttons => buttonNote(source, { updates: [{ message: { id: 7, replyMarkup: { rows: [{ buttons }] } } }] }, [7]);
+  assert.equal(report([url, action]), 'Inline buttons kept');
+  assert.match(report([url]), /changed or removed some/);
+  assert.match(report([{ ...url, url: 'https://example.org' }, action]), /does not match/);
+  assert.match(report([url, { ...action, data: Buffer.from('other') }]), /does not match/);
+  assert.match(report([{ ...url, text: 'Changed label' }, action]), /does not match/);
+});
+test('an explicit destination rejection does not stop other groups even with stopOnError enabled', () => {
+  const out = providerFailure({ code: 403, errorMessage: 'CHAT_WRITE_FORBIDDEN' }, true, 1, { ...settings, stopOnError: true });
+  assert.equal(out.status, 'failed'); assert.equal(out.pause, false); assert.match(out.message, /CHAT_WRITE_FORBIDDEN/);
+  assert.equal(providerFailure({ code: 400, errorMessage: 'BUTTON_DATA_INVALID' }, true, 1, settings).status, 'failed');
+});

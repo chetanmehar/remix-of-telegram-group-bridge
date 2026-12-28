@@ -45,6 +45,7 @@ function SchedulePage() {
   const [date, setDate] = useState(init.date);
   const [time, setTime] = useState(init.time);
   const [repeat, setRepeat] = useState("Daily");
+  const [maxRuns, setMaxRuns] = useState(10);
   const [duration, setDuration] = useState("No Limit");
   const [tz, setTz] = useState(settings.timezone || "Asia/Kolkata");
   const [editing, setEditing] = useState<Task | null>(null);
@@ -61,11 +62,11 @@ function SchedulePage() {
   const draft = () => {
     const mode = REPEAT_MODES[repeat] ?? "once", days = DURATIONS[duration];
     return { name: name.trim() || (sources.find(s => s.id === sourceId)?.name ?? "").slice(0, 60), action: "forward", sourceId, enabled: true, maxRetries: 3, retryDelaySec: 60, failureAction: "fail" as const,
-      schedule: { mode, startLocal: `${date}T${time}`, timezone: tz, ...(mode === "interval" ? { intervalMinutes: REPEAT_EVERY[repeat] ?? 60 } : {}), expiresLocal: days ? plus(date, time, days) : null } };
+      schedule: { mode, maxRuns: mode === "once" ? 1 : maxRuns, startLocal: `${date}T${time}`, timezone: tz, ...(mode === "interval" ? { intervalMinutes: REPEAT_EVERY[repeat] ?? 60 } : {}), expiresLocal: days ? plus(date, time, days) : null } };
   };
   const save = useMutation({ mutationFn: () => (editing ? editTaskApi(false, editing.id, draft(), editing.revision) : createTaskApi(false, draft(), key)), onSuccess: (t) => { setNote(`${editing ? "Updated" : "Scheduled"} "${t.name}" · next run ${fmtWhen(t.nextRunAt)}`); reset(); refresh(); }, onError: e => setNote(errText(e)) });
   const act = useMutation({ mutationFn: ({ id, a }: { id: string; a: "pause" | "resume" | "run_now" | "cancel" | "delete" | "duplicate" }) => (a === "delete" ? deleteTaskApi(false, id) : a === "duplicate" ? duplicateTaskApi(false, id) : controlTaskApi(false, id, a)), onSuccess: (_d, v) => { setNote(`Done: ${v.a.replace("_", " ")}`); refresh(); }, onError: e => setNote(errText(e)) });
-  const startEdit = (t: Task) => { setEditing(t); setName(t.name); setSourceId(t.sourceId); const [d = "", tm = ""] = t.schedule.startLocal.split("T"); setDate(d); setTime(tm); setTz(t.schedule.timezone); setRepeat(t.schedule.mode === "interval" ? Object.entries(REPEAT_EVERY).find(([, v]) => v === t.schedule.intervalMinutes)?.[0] ?? "Every Hour" : Object.entries(REPEAT_MODES).find(([, v]) => v === t.schedule.mode)?.[0] ?? "Once"); setDuration("No Limit"); };
+  const startEdit = (t: Task) => { setEditing(t); setName(t.name); setSourceId(t.sourceId); const [d = "", tm = ""] = t.schedule.startLocal.split("T"); setDate(d); setTime(tm); setTz(t.schedule.timezone); setRepeat(t.schedule.mode === "interval" ? Object.entries(REPEAT_EVERY).find(([, v]) => v === t.schedule.intervalMinutes)?.[0] ?? "Every Hour" : Object.entries(REPEAT_MODES).find(([, v]) => v === t.schedule.mode)?.[0] ?? "Once"); setDuration("No Limit"); setMaxRuns(t.schedule.maxRuns ?? 10); };
   const STATS = [
     { v: String(st?.pending ?? 0), l: "Scheduled", I: Clock, t: "stat-purple" }, { v: String(st?.paused ?? 0), l: "Paused", I: Pause, t: "stat-blue" },
     { v: String(st?.running ?? 0), l: "Running", I: RefreshCw, t: "stat-green" }, { v: String(st?.completed ?? 0), l: "Completed", I: CheckCircle2, t: "stat-blue" },
@@ -122,6 +123,7 @@ function SchedulePage() {
               <input type="time" aria-label="Time" value={time} onChange={(e) => setTime(e.target.value)} className={sel2} />
               <label className="flex items-center gap-1 text-xs"><Repeat className="size-4 shrink-0" />
                 <select aria-label="Repeat" value={repeat} onChange={(e) => setRepeat(e.target.value)} className={sel2}>{Object.keys(REPEAT_MODES).map((o) => <option key={o}>{o}</option>)}</select></label>
+              {repeat !== "Once" && <label className="block text-xs">Total scheduled runs<input aria-label="Total scheduled runs" type="number" min={1} max={1000} value={maxRuns} onChange={e => setMaxRuns(Number(e.target.value))} className={sel2} /></label>}
               <label className="flex items-center gap-1 text-xs"><Hourglass className="size-4 shrink-0" />
                 <select aria-label="Duration" value={duration} onChange={(e) => setDuration(e.target.value)} className={sel2}>{Object.keys(DURATIONS).map((o) => <option key={o}>{o}</option>)}</select></label>
             </div>

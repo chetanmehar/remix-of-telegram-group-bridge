@@ -48,3 +48,23 @@ test('submission refuses an unselected destination and different account', async
   await assert.rejects(sendAccountMessage(f.db, { id: f.accountId }, f.task, '-100999', 0), /not selected/);
   await assert.rejects(sendAccountMessage(f.db, { id: 'b'.repeat(24) }, f.task, f.chatId, 0), /not selected/);
 });
+// These checks exercise read-back handling only, never live Telegram delivery.
+import { deliveredButtonNote } from './account-forwarding.mjs';
+import { requireNativeKeyboard } from './forwarding-core.mjs';
+test('button messages reject copy mode before submission, plain messages retain copy support', () => {
+ const message = {replyMarkup:{rows:[{buttons:[{text:'Open'}]}]}};
+ assert.throws(() => requireNativeKeyboard(message,true), /Turn off "Send as a copy"/);
+ assert.doesNotThrow(() => requireNativeKeyboard(message,false));
+ assert.doesNotThrow(() => requireNativeKeyboard({message:'plain'},true));
+});
+test('missing delivered markup is read through the exact destination peer and acknowledged IDs', async () => {
+ const markup = {rows:[{buttons:[{className:'KeyboardButtonUrl',text:'Open',url:'https://example.com'}]}]};
+ let reads = 0;
+ const client = {getMessages: async (peer, params) => { reads++; assert.equal(peer,'selected-destination');assert.deepEqual(params,{ids:[77]});return [{className:'Message',id:77,replyMarkup:markup}];}};
+ assert.equal(await deliveredButtonNote(client,'selected-destination',{replyMarkup:markup},{updates:[]},[77],false),'Inline buttons kept');
+ assert.equal(reads,1);
+});
+test('failed read-back reports unverified buttons without throwing or resending an acknowledged message', async () => {
+ const client = {getMessages: async () => {throw new Error('FLOOD_WAIT_5');}};
+ assert.match(await deliveredButtonNote(client,'selected-destination',{replyMarkup:{rows:[{buttons:[{text:'Open'}]}]}},{updates:[]},[77],false),/delivery is acknowledged, button preservation is unverified/);
+});

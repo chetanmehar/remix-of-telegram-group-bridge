@@ -124,11 +124,12 @@ export function schedulerEngine(db, { workerId, clock = () => Date.now(), stoppi
     if (!t) return false;
     const occ = t.occurrence ?? 1, key = `sched:${kind}:${t._id}:${occ}`, started = clock(), info = {};
     const own = { _id: t._id, lock_owner: workerId, status: 'running' };
+    const limit = Number(t.schedule?.maxRuns ?? (kind === 'task' && ['forward', 'group_message'].includes(t.action) ? 1000 : Infinity));
     try {
       const g = await gates();
       if (!g.scheduler) throw new Error('The Scheduler is disabled or maintenance is active');
       const target = kind === 'rule' ? await ruleOccurrence(t, key, g) : t.action === 'broadcast' ? await broadcastOccurrence(t, key, g) : t.action === 'notification' ? await notificationOccurrence(t, key, g) : t.action === 'content' ? await contentOccurrence(t, key, g) : await forwardOccurrence(t, key, g, info);
-      const next = t.schedule ? nextOccurrence(t.schedule, t.next_run_at, date()) : null;
+      const next = t.schedule && occ < limit ? nextOccurrence(t.schedule, t.next_run_at, date()) : null;
       const patch = next ? { status: 'pending', next_run_at: next, occurrence: occ + 1, retry_count: 0, last_run_at: date(), last_outcome: 'success' } : { status: 'completed', next_run_at: null, completed_at: date(), last_run_at: date(), last_outcome: 'success', retry_count: 0 };
       await col.updateOne(own, { $set: { ...patch, updated_at: date() }, $inc: { runs: 1 }, $unset: { lock_owner: '', lock_until: '', last_error: '' } });
       await log({ task_id: String(t._id), kind, occurrence: occ, outcome: info.message ? 'skipped' : 'success', target_type: kind === 'rule' ? 'notification' : t.action, target_id: target, message: target ? 'Handed to the delivery engine; delivery is reported by that engine' : info.message ?? 'No matching users this run', duration_ms: clock() - started });
@@ -140,7 +141,7 @@ export function schedulerEngine(db, { workerId, clock = () => Date.now(), stoppi
         await retries.insertOne({ task_id: String(t._id), kind, occurrence: occ, attempt, error: msg, retry_at: at, created_at: date() });
         await log({ task_id: String(t._id), kind, occurrence: occ, outcome: 'retry_scheduled', message: msg, attempt });
       } else {
-        const next = t.failure_action === 'skip' && t.schedule ? nextOccurrence(t.schedule, t.next_run_at, date()) : null;
+        const next = t.failure_action === 'skip' && t.schedule && occ < limit ? nextOccurrence(t.schedule, t.next_run_at, date()) : null;
         const status = next ? 'pending' : t.failure_action === 'pause' ? 'paused' : 'failed';
         await col.updateOne(own, { $set: { status, ...(next ? { next_run_at: next, occurrence: occ + 1 } : {}), retry_count: 0, last_error: msg, last_outcome: 'failed', updated_at: date() }, $inc: { failures: 1 }, $unset: { lock_owner: '', lock_until: '' } });
         await log({ task_id: String(t._id), kind, occurrence: occ, outcome: 'failed', message: msg, final_status: status });

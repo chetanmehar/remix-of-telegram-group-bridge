@@ -144,3 +144,29 @@ test('Stop during a batch ends sending at once; delivered groups stay delivered 
  await spin(f,f.engine,3);await spin(f,f.engineFor('worker-after-restart'),3);
  assert.equal(f.calls,1);assert.equal(sentTo(f),'-100222');assert.equal(f.data.forwarding_tasks[0].status,'stopped');
 });
+
+test('one rejected group fails separately while remaining authorized groups are sent once', async () => {
+ let attempts = [];
+ const f = fixture({ ...three, adapters: { sendAccountMessage: async (db, context, task, chat, message, opts) => {
+   await opts.beforeSubmit(); attempts.push(chat);
+   if (chat === '-100222') throw { code: 403, errorMessage: 'CHAT_WRITE_FORBIDDEN' };
+   return { messageIds: [502], note: 'Inline buttons kept', interval: 3000 };
+ } } });
+ await spin(f, f.engine, 10);
+ assert.deepEqual(attempts, ['-100222', '-100333', '-100444']);
+ assert.equal(f.data.forwarding_queue.filter(j => j.status === 'failed').length, 1);
+ assert.equal(f.data.forwarding_queue.filter(j => j.status === 'sent').length, 2);
+ assert.equal(f.data.forwarding_queue.filter(j => j.status === 'sent').every(j => j.note === 'Inline buttons kept'), true);
+ assert.equal(f.data.forwarding_tasks[0].status, 'failed');
+ await spin(f, f.engineFor('next-worker'), 3); assert.equal(attempts.length, 3);
+});
+test('a finite repeat ends after the configured sends per group and stays completed after restart', async () => {
+ const f = fixture({task:{repeat:true,repeatCount:2,repeatEverySec:10,sourceChatId:'',targetChatIds:['-100222','-100333']}});
+ await spin(f,f.engine,15); assert.equal(f.calls,4);
+ assert.equal(f.data.forwarding_queue.length,4); assert.equal(f.data.forwarding_tasks[0].status,'completed');
+ await spin(f,f.engineFor('after-restart'),5); assert.equal(f.calls,4);
+});
+test('a repeat count of one is exactly one pass', async () => {
+ const f = fixture({task:{repeat:true,repeatCount:1,sourceChatId:''}});await spin(f,f.engine,5);
+ assert.equal(f.calls,1);assert.equal(f.data.forwarding_queue.length,1);assert.equal(f.data.forwarding_tasks[0].status,'completed');
+});

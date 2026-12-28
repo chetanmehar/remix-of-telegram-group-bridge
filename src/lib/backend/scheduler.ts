@@ -6,7 +6,7 @@ export { RULE_TRIGGERS, SCHEDULE_MODES, TASK_ACTIONS, TASK_STATUSES };
 const local = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, "Choose a date and time");
 export const scheduleSchema = z.object({
   mode: z.enum(SCHEDULE_MODES as [string, ...string[]]), startLocal: local, timezone: z.string().min(1).max(64).refine(validTimezone, "Unknown timezone"),
-  intervalMinutes: z.number().int().min(15, "Minimum interval is 15 minutes").max(43200).optional(), expiresLocal: local.nullable().optional(),
+  maxRuns: z.number().int().min(1).max(1000).optional(), intervalMinutes: z.number().int().min(15, "Minimum interval is 15 minutes").max(43200).optional(), expiresLocal: local.nullable().optional(),
 }).superRefine((s, ctx) => {
   if (s.mode === "interval" && !s.intervalMinutes) ctx.addIssue({ code: "custom", path: ["intervalMinutes"], message: "Choose a repeat interval" });
   try { localToDate(s.startLocal, s.timezone); } catch { ctx.addIssue({ code: "custom", path: ["startLocal"], message: "That time does not exist in this timezone" }); return; }
